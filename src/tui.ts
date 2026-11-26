@@ -1,12 +1,13 @@
-// Интерфейс в терминале.
+// Terminal interface.
 //
-// Действия запускают САМ БИНАРЬ дочерним процессом, а не выполняют
-// работу внутри. Причины:
-//   - индексация идёт минутами и должна прерываться, не роняя интерфейс
-//   - падение парсера (битый PDF, экзотический кодек) остаётся в дочернем
-//     процессе, а не убивает сессию
-//   - прогресс честный: он приходит из того же кода, что работает в CLI,
-//     а не из отдельной ветки, которая может разойтись с реальностью
+// Actions run THE BINARY ITSELF as a child process instead of doing the
+// work inline. Reasons:
+//   - indexing takes minutes and must be interruptible without killing
+//     the interface
+//   - a parser crash (a broken PDF, an exotic codec) stays in the child
+//     process instead of killing the session
+//   - the progress is honest: it comes from the same code that runs in
+//     the CLI, not from a separate branch that could drift from reality
 
 import type { Layout } from './workspace.ts';
 import { RagStore } from './store.ts';
@@ -16,12 +17,12 @@ import { assetStatus } from './setup.ts';
 import { C } from './colors.ts';
 
 
-/** Путь к собственному исполняемому файлу для запуска дочернего процесса. */
+/** Path to our own executable, for launching a child process. */
 function selfCommand(): string[] {
   const exec = process.execPath;
   const isBun = /[\\/]bun(\.exe)?$/.test(exec);
-  // В разработке (bun run src/main.ts) надо передать и скрипт,
-  // в собранном бинаре — только сам бинарь.
+  // In development (bun run src/main.ts) the script has to be passed
+  // as well; in a compiled binary, only the binary itself.
   return isBun ? [exec, 'run', new URL('./main.ts', import.meta.url).pathname] : [exec];
 }
 
@@ -31,10 +32,10 @@ interface RunOutcome {
 }
 
 /**
- * Запускает себя же с указанными аргументами и показывает ход работы.
+ * Runs ourselves with the given arguments and shows the progress.
  *
- * Прогресс дочернего процесса идёт в stderr/stdout построчно; мы
- * отображаем последнюю строку, чтобы экран не заливало.
+ * The child's progress comes through stderr/stdout line by line; we
+ * display the last line so the screen is not flooded.
  */
 async function runChild(
   args: string[], onLine: (line: string) => void,
@@ -42,8 +43,8 @@ async function runChild(
   const proc = Bun.spawn([...selfCommand(), ...args], {
     stdout: 'pipe',
     stderr: 'pipe',
-    // Дочерний процесс пишет прогресс только в TTY; здесь его нет,
-    // поэтому просим явный построчный режим
+    // The child only writes progress to a TTY; there is none here, so
+    // we ask for explicit line-by-line mode
     env: { ...process.env, RAGANA_PLAIN_PROGRESS: '1' },
   });
 
@@ -87,46 +88,48 @@ function header(
   store: { files: number; chunks: number },
   assets: { name: string; ok: boolean; where: string }[],
 ): string {
-  // Состояние внешних программ видно СРАЗУ, при старте: без них молча не
-  // читаются сканы, картинки и медиа, и понять это по пустой выдаче
-  // невозможно. В строку, а не таблицей, — меню должно остаться читаемым.
+  // The state of the external programs is visible RIGHT AWAY, at start:
+  // without them scans, images and media silently fail to be read, and
+  // there is no way to tell that from empty results.
+  // One line rather than a table — the menu has to stay readable.
   const tools = toolStatus();
   const absent = tools.filter((t) => !t.ok).map((t) => t.name);
   const toolsLine = absent.length === 0
-    ? C.g(`все ${tools.length} на месте`)
-    : C.r(`нет: ${absent.join(', ')}`) + C.dim('  — npm run setup');
+    ? C.g(`all ${tools.length} present`)
+    : C.r(`missing: ${absent.join(', ')}`) + C.dim('  — npm run setup');
 
   return [
-    C.b('  ragana') + C.dim('  — локальный RAG по вашим документам'),
+    C.b('  ragana') + C.dim('  — local RAG over your documents'),
     '',
-    `  ${C.dim('папка')}      ${layout.docsDir}`,
-    `  ${C.dim('файлов')}     ${store.files}` +
-    `   ${C.dim('фрагментов')} ${store.chunks}`,
-    `  ${C.dim('программы')}  ${toolsLine}`,
-    `  ${C.dim('модели')}     ${assetsLine(assets)}`,
+    `  ${C.dim('folder')}    ${layout.docsDir}`,
+    `  ${C.dim('files')}     ${store.files}` +
+    `   ${C.dim('chunks')} ${store.chunks}`,
+    `  ${C.dim('programs')}  ${toolsLine}`,
+    `  ${C.dim('models')}    ${assetsLine(assets)}`,
     '',
   ].join('\n');
 }
 
-/** Модели и рантайм — такая же зависимость, как программы. */
+/** Models and the runtime are the same kind of dependency as the programs. */
 function assetsLine(assets: { name: string; ok: boolean; where: string }[]): string {
   const absent = assets.filter((a) => !a.ok).map((a) => a.name);
   if (absent.length > 0) {
-    return C.r(`нет: ${absent.join(', ')}`) + C.dim('  — npm run setup');
+    return C.r(`missing: ${absent.join(', ')}`) + C.dim('  — npm run setup');
   }
-  // Откуда берутся, видно сразу: в бинаре они внутри, в разработке на диске
-  const where = assets[0]?.where ?? 'диск';
-  return C.g(`все ${assets.length} на месте`)
-    + C.dim(` (${where}) · whisper для --media — с CDN`);
+  // Where they come from is visible at once: inside the binary, or on
+  // disk during development
+  const where = assets[0]?.where ?? 'disk';
+  return C.g(`all ${assets.length} present`)
+    + C.dim(` (${where}) · whisper for --media comes from a CDN`);
 }
 
 const MENU = [
-  { key: '1', label: 'Проиндексировать изменения', action: 'index' },
-  { key: '2', label: 'Найти по документам', action: 'search' },
-  { key: '3', label: 'Добавить папку или файл', action: 'add' },
-  { key: '4', label: 'Открыть папку документов', action: 'open' },
-  { key: '5', label: 'Обновить состояние', action: 'status' },
-  { key: 'q', label: 'Выход', action: 'quit' },
+  { key: '1', label: 'Index the changes', action: 'index' },
+  { key: '2', label: 'Search the documents', action: 'search' },
+  { key: '3', label: 'Add a folder or a file', action: 'add' },
+  { key: '4', label: 'Open the documents folder', action: 'open' },
+  { key: '5', label: 'Refresh the status', action: 'status' },
+  { key: 'q', label: 'Quit', action: 'quit' },
 ] as const;
 
 function readStats(layout: Layout): { files: number; chunks: number } {
@@ -143,26 +146,27 @@ function readStats(layout: Layout): { files: number; chunks: number } {
 }
 
 /**
- * Построчное чтение stdin.
+ * Line-by-line reading of stdin.
  *
- * 🔴 ВМЕСТО node:readline, потому что в Bun он НЕ ОТДАЁТ второй ответ
- * из пайпа — зависает намертво. Проверено отдельной пробой: два
- * последовательных rl.question() при вводе через printf дают первый
- * ответ и виснут на втором.
+ * 🔴 INSTEAD OF node:readline, because in Bun it DOES NOT RETURN the
+ * second answer from a pipe — it hangs for good. Verified with a
+ * separate probe: two consecutive rl.question() calls fed through
+ * printf give the first answer and hang on the second.
  *
- * В интерактивном режиме это незаметно (человек печатает медленнее
- * обработки), но ломает всё неинтерактивное: подачу команд скриптом,
- * автотесты TUI, запуск из другого процесса.
+ * Interactively this goes unnoticed (a human types slower than the
+ * processing), but it breaks everything non-interactive: feeding
+ * commands from a script, TUI tests, launching from another process.
  *
- * Реализация простая: копим буфер, режем по переводу строки, выдаём
- * ожидающим. Строки, пришедшие заранее, складываются в очередь — иначе
- * быстрый ввод из пайпа терялся бы между вопросами.
+ * The implementation is simple: accumulate a buffer, cut on newlines,
+ * hand lines to whoever is waiting. Lines that arrive early go into a
+ * queue — otherwise fast input from a pipe would be lost between
+ * questions.
  */
 const decoder = new TextDecoder();
 let stdinBuffer = '';
-/** Строки, прочитанные до того, как их запросили. */
+/** Lines read before anyone asked for them. */
 const readyLines: string[] = [];
-/** Ожидающие ответа. */
+/** Those waiting for an answer. */
 const waiting: Array<(line: string) => void> = [];
 let pumping = false;
 let streamEnded = false;
@@ -181,7 +185,7 @@ async function pumpStdin(): Promise<void> {
       else readyLines.push(line);
     }
   }
-  // Поток закрылся: отпускаем всех ожидающих, иначе процесс повиснет
+  // The stream closed: release everyone waiting, otherwise the process hangs
   streamEnded = true;
   for (const w of waiting.splice(0)) w('');
 }
@@ -209,9 +213,9 @@ export async function runTui(layout: Layout): Promise<number> {
     }
     console.log();
 
-    const choice = (await ask('  выбор: ')).trim().toLowerCase();
-    // Пустой ответ при закрытом stdin = конец потока: без выхода цикл
-    // крутился бы вечно, съедая процессор.
+    const choice = (await ask('  choice: ')).trim().toLowerCase();
+    // An empty answer on a closed stdin means end of stream: without
+    // leaving, the loop would spin forever and eat the processor.
     if (choice === '' && !process.stdin.isTTY) {
       closeReader();
       return 0;
@@ -232,15 +236,15 @@ export async function runTui(layout: Layout): Promise<number> {
 
     let args: string[];
     if (item.action === 'search') {
-      const prompt = (await ask('  запрос: ')).trim();
+      const prompt = (await ask('  query: ')).trim();
       if (!prompt) continue;
       args = ['--search', prompt];
     } else if (item.action === 'add') {
-      console.log(C.dim('  путь к папке или файлу вне базы знаний'));
+      console.log(C.dim('  path to a folder or file outside the knowledge base'));
       console.log();
-      // Кавычки снимаются: терминал добавляет их при перетаскивании
-      // файла в окно, и путь с ними не существует.
-      const path = (await ask('  путь: ')).trim().replace(/^['"]|['"]$/g, '');
+      // Quotes are stripped: the terminal adds them when a file is
+      // dragged into the window, and a path with them does not exist.
+      const path = (await ask('  path: ')).trim().replace(/^['"]|['"]$/g, '');
       if (!path) continue;
       args = ['--add', path];
     } else {
@@ -253,8 +257,8 @@ export async function runTui(layout: Layout): Promise<number> {
     const onLine = (line: string) => {
       const elapsed = Math.round((Date.now() - started) / 1000);
       const spin = SPIN[spinnerIdx++ % SPIN.length]!;
-      // Оценка времени приходит из самого прогресса; если её нет,
-      // показываем хотя бы прошедшее — пользователь видит, что работа идёт
+      // The time estimate comes from the progress itself; when there is
+      // none we show at least the elapsed time — the user sees work going on
       process.stdout.write(
         `\r\x1b[2K  ${spin} ${line.slice(0, 70)}  ${C.dim(`[${humanEta(elapsed)}]`)}`,
       );
@@ -263,14 +267,14 @@ export async function runTui(layout: Layout): Promise<number> {
     const { code, lastLines } = await runChild(args, onLine);
     process.stdout.write('\r\x1b[2K');
 
-    // Последние строки — это итог команды, их и показываем
+    // The last lines are the command's outcome, and that is what we show
     const tail = lastLines.slice(-14);
     for (const l of tail) console.log(`  ${l}`);
     console.log();
     console.log(code === 0
-      ? C.g(`  готово за ${humanEta(Math.round((Date.now() - started) / 1000))}`)
-      : C.r(`  завершилось с кодом ${code}`));
+      ? C.g(`  done in ${humanEta(Math.round((Date.now() - started) / 1000))}`)
+      : C.r(`  exited with code ${code}`));
     console.log();
-    await ask(C.dim('  Enter — в меню '));
+    await ask(C.dim('  Enter — back to the menu '));
   }
 }

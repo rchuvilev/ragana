@@ -1,23 +1,24 @@
-# Веб-слой
+# The web layer
 
-Одна сборка работает в трёх средах:
+One build runs in three environments:
 
-| среда | как |
+| environment | how |
 |---|---|
-| браузер | `python3 -m http.server`, открыть `web/index.html` |
-| Android WebView | виртуальный origin + `shouldInterceptRequest` (см. `android/`) |
-| Chrome-расширение | страница расширения, `web_accessible_resources` |
+| browser | `python3 -m http.server`, open `web/index.html` |
+| Android WebView | a virtual origin + `shouldInterceptRequest` (see `android/`) |
+| Chrome extension | an extension page, `web_accessible_resources` |
 
-## Почему не file://
+## Why not file://
 
-`file://` даёт opaque origin: **IndexedDB не работает**, модульные воркеры
-не загружаются. Отсюда виртуальный origin в Android-обёртке.
+`file://` gives an opaque origin: **IndexedDB does not work** and module
+workers do not load. Hence the virtual origin in the Android wrapper.
 
-## Отличия от Node-слоя
+## Differences from the Node layer
 
-Единственное — распаковка PDF: `DecompressionStream('deflate')` вместо
-`node:zlib`. Проверено на реальном файле: оба пути дают **байт-в-байт
-одинаковые 4354 символа**.
+Only one: PDF decompression — `DecompressionStream('deflate')` instead
+of `node:zlib`. Verified on a real file: both paths give **the same 4354
+characters, byte for byte**.
 
-`numThreads` здесь ставится по числу ядер (в Node пришлось ставить 1,
-потому что ORT создаёт воркер через `blob:`, а Node такое не грузит).
+`numThreads` is set by the core count here (in Node it had to be 1,
+because ORT creates its worker through `blob:` and Node does not load
+that).

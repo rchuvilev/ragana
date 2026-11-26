@@ -2,151 +2,182 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Комментарии, документация и сообщения коммитов здесь на русском — пишите так же.
+**Language: English.** Code, comments, documentation and commit messages
+are written in English — write the same way. The Russian text that
+remains is deliberate: test fixtures (document contents, Cyrillic file
+names), the Russian stop-word and expansion dictionaries, and quoted OCR
+samples. It is data that proves the multilingual path works, not prose
+to be translated.
 
-## Команды
+## Commands
 
 ```sh
-npm run check            # typecheck + юнит-тесты + e2e — перед любым коммитом
+npm run setup            # dependencies, models, vendor/ and external programs
+npm run check            # typecheck + unit tests + e2e — before any commit
 npm test                 # bun test test/*.test.ts && node --test test/*.test.mjs
-npm run typecheck        # tsc --noEmit (см. оговорку ниже)
-npm run test:e2e         # sh test/e2e.sh — все команды на настоящих файлах
-sh test/e2e.sh dist-linux/ragana   # тот же e2e, но на собранном бинаре
+npm run typecheck        # tsc --noEmit (see the caveat below)
+npm run test:e2e         # sh test/e2e.sh — every command over real files
+sh test/e2e.sh dist-linux/ragana   # the same e2e, but over a built binary
 
-bun test test/cache.test.ts          # один TS-тест
-bun test -t "имя теста"              # фильтр по имени
-node --test test/chunk.test.mjs      # один mjs-тест (ядро)
+bun test test/cache.test.ts          # one TS test
+bun test -t "test name"              # filter by name
+node --test test/chunk.test.mjs      # one mjs test (the core)
 node --test --test-name-pattern "…" test/*.test.mjs
 
-bun run src/main.ts --search "вопрос"   # запуск из исходников (есть dev:* скрипты)
-node cli.mjs ask --dir ./docs "вопрос"  # вторая точка входа, см. ниже
+bun run src/main.ts --search "question"   # running from sources (there are dev:* scripts)
+node cli.mjs ask --dir ./docs "question"  # the second entry point, see below
 
-npm run build:linux      # и mac:intel / mac:silicon / win / webpage / npm / plugin / all
-npm run verify           # прячет models/ и node_modules/, гоняет бинарь — единственное
-                         # доказательство самодостаточности
-node test/bench.mjs      # замер перебора векторов
-node test/eval.mjs --dir ~/Документы   # качество поиска на размеченном наборе
+npm run build:linux      # plus mac:intel / mac:silicon / win / webpage / npm / plugin / all
+npm run verify           # hides models/ and node_modules/, runs the binary — the only
+                         # proof of self-containment
+node test/bench.mjs      # measuring the brute-force vector scan
+node test/eval.mjs --dir ~/Documents   # search quality on a labelled set
 ```
 
-**Два раннера тестов — это не случайность.** `*.test.ts` проверяют `src/`
-(нужен Bun: `bun:sqlite`, `Bun.$`), `*.test.mjs` проверяют `core/` и `node/`
-под обычным Node — так подтверждается, что ядро не требует Bun.
+**Bun is the project's engine.** It sits in `dependencies`, so
+`node_modules/.bin/bun` exists and npm scripts run through the project's
+own bun rather than whatever is in PATH (verified: `npm run` sees 1.4.5
+from node_modules while the global one is 1.3.10). `engines` states the
+same requirement.
 
-## Устройство: одно ядро, несколько оболочек
+**Two test runners is not an accident.** `*.test.ts` checks `src/` (Bun
+is required: `bun:sqlite`, `Bun.$`), `*.test.mjs` checks `core/` and
+`node/` under plain Node — that is what confirms the core does not need
+Bun.
 
-Правило, определяющее, куда класть код:
+## How it is built: one core, several shells
 
-| слой | что можно | где исполняется |
+The rule that decides where code goes:
+
+| layer | what is allowed | where it runs |
 |---|---|---|
-| `core/*.mjs` | чистый JS + типы в JSDoc, никаких платформенных API | Node, браузер, Android WebView, MV3 service worker |
+| `core/*.mjs` | plain JS + types in JSDoc, no platform APIs | Node, browser, Android WebView, MV3 service worker |
 | `node/*.mjs` | `node:fs`, `node:zlib` | Node |
-| `src/*.ts` | `bun:sqlite`, `Bun.$`, `import … with { type: 'file' }` | только Bun |
-| `web/*.js` | DOM, IndexedDB, `DecompressionStream` | браузер / WebView / расширение |
+| `src/*.ts` | `bun:sqlite`, `Bun.$`, `import … with { type: 'file' }` | Bun only |
+| `web/*.js` | DOM, IndexedDB, `DecompressionStream` | browser / WebView / extension |
 
-Шага сборки у `core/` и `web/` нет: файлы грузятся как есть. Поэтому в ядро
-нельзя тянуть ничего, чего нет в браузере. Проверка этого встроена: импорт
-`bun:sqlite` из `core/` падает на `tsc` с TS2307 — это сигнал, что файл
-платформенный (см. `src/sqlite-kv.ts`).
+`core/` and `web/` have no build step: the files load as they are. So
+nothing that does not exist in a browser may be pulled into the core.
+The check for that is built in: importing `bun:sqlite` from `core/`
+fails under `tsc` with TS2307 — a signal that the file is
+platform-specific (see `src/sqlite-kv.ts`).
 
-### Четыре потребителя ядра
+### Four consumers of the core
 
-- **`src/main.ts` → бинарь** (`bun build --compile`). Свой путь индексации
-  (`src/indexer.ts`) и поиска (`src/search.ts`) поверх SQLite (`src/store.ts`),
-  из ядра берёт `chunk`, `lexical`, `fusion`, `cite`, `lang`, `vector`.
-  `core/engine.mjs` **не** использует.
-- **`cli.mjs` → Node CLI** поверх `core/engine.mjs`, индекс — JSON в
-  `<dir>/.ragana/index.json`. Отдельная программа со своим разбором аргументов
-  (`index --dir X`), не путать с флагами бинаря (`--index`). Правку в поведении
-  поиска обычно надо внести в обоих местах.
-- **`web/app.js`** → `core/engine.mjs` + `core/store.mjs` (IndexedDB). Те же
-  файлы копируются в APK и в расширение — не дублируются.
-- **`src/mcp.ts`** → MCP поверх stdio, протокол написан вручную (три метода),
-  чтобы не вшивать SDK в бинарь.
+- **`src/main.ts` → the binary** (`bun build --compile`). Its own
+  indexing (`src/indexer.ts`) and search (`src/search.ts`) paths over
+  SQLite (`src/store.ts`); from the core it takes `chunk`, `lexical`,
+  `fusion`, `cite`, `lang`, `vector`. It does **not** use
+  `core/engine.mjs`.
+- **`cli.mjs` → the Node CLI** over `core/engine.mjs`, with the index as
+  JSON in `<dir>/.ragana/index.json`. A separate program with its own
+  argument parsing (`index --dir X`), not to be confused with the
+  binary's flags (`--index`). A change in search behaviour usually has
+  to be made in both places.
+- **`web/app.js`** → `core/engine.mjs` + `core/store.mjs` (IndexedDB).
+  The same files are copied into the APK and the extension — not
+  duplicated.
+- **`src/mcp.ts`** → MCP over stdio, the protocol written by hand (three
+  methods) so no SDK has to be embedded into the binary.
 
-### KvStore — то, ради чего ядро переиспользуемо
+### KvStore — what makes the core reusable
 
-`core/kv.mjs` задаёт узкий контракт (get/set/delete/scan/count/clear). Три
-реализации: `memoryKv`, `indexedDbKv` (ядро) и `sqliteKv` (`src/sqlite-kv.ts`).
-Логика кэша эмбеддингов (`core/embed-cache.mjs`) и словаря совстречаемости
-(`core/cooc.mjs`) написана один раз и проходит один и тот же набор тестов на
-всех трёх. Новое хранимое состояние — через этот контракт, а не через прямой
-SQL.
+`core/kv.mjs` defines a narrow contract (get/set/delete/scan/count/clear).
+Three implementations: `memoryKv`, `indexedDbKv` (core) and `sqliteKv`
+(`src/sqlite-kv.ts`). The embedding cache (`core/embed-cache.mjs`) and
+the co-occurrence vocabulary (`core/cooc.mjs`) are written once and pass
+the same set of tests against all three. New persistent state goes
+through this contract, not through direct SQL.
 
-### Раскладка на диске (бинарь)
+### On-disk layout (the binary)
 
-`ragana/` создаётся **рядом с исполняемым файлом**, не в `$HOME`: копия бинаря
-= копия рабочего места. В dev-режиме (`bun run src/main.ts`) — рядом с cwd.
-Переопределяется `RAGANA_HOME` или `--home`. Внутри: `ragana-db.sqlite`,
-`knowledgebase/`, `knowledgebase.json` (реестр путь→хэш для частичной
-индексации), `searches/`. См. `src/workspace.ts` и `docs/REQUIREMENTS.md`.
+`ragana/` is created **next to the executable**, not in `$HOME`: a copy
+of the binary is a copy of the workspace. In development
+(`bun run src/main.ts`) it sits next to the cwd. It is overridden by
+`RAGANA_HOME` or `--home`. Inside: `ragana-db.sqlite`, `knowledgebase/`,
+`knowledgebase.json` (the path→hash registry for incremental indexing),
+`searches/`. See `src/workspace.ts` and `docs/REQUIREMENTS.md`.
 
-Переиндексация опирается на **хэши, а не mtime**: Android SAF сохраняет mtime
-исходника, и правленый файл приехал бы со старым временем.
+Reindexing relies on **hashes, not mtime**: Android SAF preserves the
+source's mtime, and an edited file would arrive with the old time.
 
-`knowledgebase.json` — это не только реестр: `{excludeFileRegex,
-excludeFileMoreXMb, filesProcessed}`. Отсев (`applyExclusions`) применяется
-сразу после обхода, поэтому отсеянный файл неотличим от исчезнувшего и его
-фрагменты уходят из базы штатным путём удаления — правило действует задним
-числом. Реестр сохраняется по ходу работы (не чаще раза в секунду) и в
-`finally`, под флагом `registryLoaded`, иначе падение до его чтения затёрло бы
-файл пустым. Старый плоский формат `{путь: хэш}` читается как `filesProcessed`.
+`knowledgebase.json` is more than a registry: `{excludeFileRegex,
+excludeFileMoreXMb, filesProcessed}`. The filtering (`applyExclusions`)
+is applied right after the walk, so a filtered-out file is
+indistinguishable from a vanished one and its chunks leave the database
+through the ordinary deletion path — the rule applies retroactively. The
+registry is saved as the work goes (no more than once a second) and in
+`finally`, under the `registryLoaded` flag, otherwise a crash before it
+is read would overwrite the file with an empty one. The old flat format
+`{path: hash}` reads as `filesProcessed`.
 
-`--add <путь>` кладёт в `knowledgebase` **симлинк**, поэтому `scanDocs` идёт по
-ссылкам (тип записи спрашивается у `stat`, а не у `dirent`) и защищён от циклов
-по реальным путям. Расшифровка строится как «путь документа + `.md`», откуда
-само собой следует: внутри ссылки-папки она ложится рядом с оригиналом, а для
-ссылки-файла остаётся в `knowledgebase`. Правя пути, сохраняйте это свойство.
+`--add <path>` puts a **symlink** into `knowledgebase`, so `scanDocs`
+follows links (the entry type is asked of `stat`, not of `dirent`) and
+is protected from cycles by real paths. A transcript's path is built as
+"the document's path + `.md`", from which it follows by itself: inside a
+folder link it lands next to the original, while for a file link it
+stays in `knowledgebase`. When changing paths, preserve that property.
 
-## Что легко сломать
+## What is easy to break
 
-- **`npm run typecheck` не проверяет `src/`.** В `tsconfig.json` `include` —
-  только `core/**/*.mjs`, `node/**/*.mjs`, `test/**/*.mjs`, `types/`. TS в
-  `src/` проверяется лишь тем, что `bun build` его компилирует. Правя `src/`,
-  прогоняйте e2e.
-- **`models/` и `vendor/` в .gitignore** — их готовит `npm run setup` (388 МБ,
-  один раз). Без них не работает даже `npm run dev`: `src/assets.ts` вшивает
-  обе модели **статическим** импортом `with { type: 'file' }`, поэтому
-  отсутствие файлов даёт «Cannot find module …onnx from src/assets.ts». Florence-2
-  (275 МБ) нужна при этом и тем, кто не пользуется `--ocr florence`. В режиме
-  разработки это чинится само: `src/setup.ts` проверяет метки перед командами
-  из `NEEDS_ASSETS` и зовёт `npm run setup`. В бинаре проверки нет — там файлы
-  внутри.
-- **`src/runtime.ts` — пять намеренных обходов Transformers.js** (подмена
-  `process.release` до импорта, web-сборка вместо node, `numThreads=1`,
-  `wasmPaths` как `file://`-URL). Каждый подтверждён отказом и описан в шапке
-  файла. Не «причёсывать».
-- **Веб-сборка переписывает пути импортов** `../core/` → `core/`: в репозитории
-  ядро уровнем выше, в `dist-webpage/` раскладка плоская. CI
-  (`.github/workflows/pages.yml`) проверяет состав артефакта по именам файлов.
-- **В расширении запрещены внешние URL** (CSP MV3) — `tools/build-extension.sh`
-  это проверяет. При этом `web/ui.js` тянет React с `esm.sh`: правки UI должны
-  оставаться совместимыми с обеими сборками.
-- **Внешние программы** перечислены ОДНИМ списком в `src/tools.ts` (`TOOLS`):
-  `pdftotext`, `pdftoppm`, `tesseract`, `ffmpeg`, `ffprobe`, `magick`. Оттуда их
-  берут и `--status`, и шапка TUI. Ставит `npm run setup` (через brew — сам,
-  иначе печатает команду). Второй список живёт в `tools/setup-tools.sh` (он
-  обязан работать и без bun) — их совпадение проверяется тестом. Наличие важно
-  проверять явно: все вызовы идут через `.nothrow()`, поэтому отсутствие
-  программы неотличимо от «текста не нашлось».
-- **Модели и рантайм — такой же список**: `ASSETS` в `src/setup.ts` (e5,
-  florence-2, onnxruntime, transformers). Оттуда берутся И проверка подготовки
-  (`missingAssets`, `ensureAssets`), И показ (`assetStatus` в `--status` и TUI).
-  🔴 В собранном бинаре проверять по файлам нечего — они вшиты, поэтому там
-  сразу «бинарь»; поиск на диске дал бы ложное «НЕТ» при рабочей программе.
-  whisper (`--media`) не вшит и не ставится: тянется с CDN, показан отдельной
-  строкой.
-- **🔴 Путь для tesseract обязан идти через `realpath`** (`ocrPath` в
-  `extract.ts`). Leptonica внутри tesseract подменяет абсолютные пути,
-  начинающиеся с `/tmp`, на системный временный каталог — на macOS это
-  `/var/folders/…`, и файл «не найден». Из-за этого распознавание PDF-сканов
-  не работало на macOS вовсе: страницы рендерились в `/tmp`.
-- **Самодостаточность бинаря не доказывается запуском при наличии
-  `node_modules`** — резолвер найдёт пакеты на диске. Только `npm run verify`.
+- **`npm run typecheck` does not check `src/`.** In `tsconfig.json`
+  `include` covers only `core/**/*.mjs`, `node/**/*.mjs`,
+  `test/**/*.mjs`, `types/`. The TS in `src/` is checked only by
+  `bun build` compiling it. When changing `src/`, run the e2e.
+- **`models/` and `vendor/` are in .gitignore** — `npm run setup`
+  prepares them (388 MB, once). Without them not even `npm run dev`
+  works: `src/assets.ts` embeds both models with a **static**
+  `with { type: 'file' }` import, so missing files give
+  "Cannot find module …onnx from src/assets.ts". Florence-2 (275 MB) is
+  needed even by people who never use `--ocr florence`. In development
+  this fixes itself: `src/setup.ts` checks the markers before the
+  commands in `NEEDS_ASSETS` and calls `npm run setup`. The binary has
+  no such check — there the files are inside.
+- **`src/runtime.ts` holds five deliberate Transformers.js workarounds**
+  (substituting `process.release` before the import, the web build
+  instead of node, `numThreads=1`, `wasmPaths` as a `file://` URL). Each
+  is confirmed by a failure and described in the file's header. Do not
+  "tidy" them.
+- **The web build rewrites the import paths** `../core/` → `core/`: in
+  the repository the core is one level up, in `dist-webpage/` the layout
+  is flat. CI (`.github/workflows/pages.yml`) checks the artefact's
+  contents by file name.
+- **External URLs are forbidden in the extension** (MV3 CSP) —
+  `tools/build-extension.sh` checks that. At the same time `web/ui.js`
+  pulls React from `esm.sh`: UI changes have to stay compatible with
+  both builds.
+- **The external programs are listed ONCE** in `src/tools.ts` (`TOOLS`):
+  `pdftotext`, `pdftoppm`, `tesseract`, `ffmpeg`, `ffprobe`, `magick`.
+  Both `--status` and the TUI header take them from there. `npm run
+  setup` installs them (through brew by itself, otherwise it prints the
+  command). A second list lives in `tools/setup-tools.sh` (it has to
+  work even without bun) — a test checks that the two agree. Presence
+  has to be checked explicitly: every call goes through `.nothrow()`, so
+  a missing program is indistinguishable from "no text found".
+- **The models and the runtime are the same kind of list**: `ASSETS` in
+  `src/setup.ts` (e5, florence-2, onnxruntime, transformers). Both the
+  readiness check (`missingAssets`, `ensureAssets`) AND the display
+  (`assetStatus` in `--status` and the TUI) come from there.
+  🔴 In a compiled binary there is nothing to check by file — they are
+  embedded, so there the answer is "binary" right away; looking on disk
+  would give a false "MISSING" for a working program. whisper
+  (`--media`) is neither embedded nor installed: it comes from a CDN and
+  is shown on a separate line.
+- **🔴 The path for tesseract has to go through `realpath`** (`ocrPath`
+  in `extract.ts`). Leptonica inside tesseract rewrites absolute paths
+  that start with `/tmp` onto the system temporary directory — on macOS
+  that is `/var/folders/…`, and the file is "not found". Because of
+  that, OCR of scanned PDFs did not work on macOS at all: the pages were
+  rendered into `/tmp`.
+- **The binary's self-containment is not proved by running it with
+  `node_modules` present** — the resolver will find the packages on
+  disk. Only `npm run verify` proves it.
 
-## Стиль
+## Style
 
-Шапка файла объясняет **почему так, а не иначе**, с замером или отвергнутой
-альтернативой; `🔴` помечает знание, добытое дефектом. Это не украшение — при
-правке такого места сохраняйте причину или обновляйте её вместе с кодом.
-Отвергнутые решения зафиксированы в `README.md` (векторная БД, реранкер — см.
-`docs/RERANKER.md`) и в `docs/REQUIREMENTS.md`.
+A file's header explains **why this way and not another**, with a
+measurement or a rejected alternative; `🔴` marks knowledge obtained
+from a defect. That is not decoration — when changing such a place,
+preserve the reason or update it along with the code. The rejected
+decisions are recorded in `README.md` (the vector database; the
+reranker — see `docs/RERANKER.md`) and in `docs/REQUIREMENTS.md`.

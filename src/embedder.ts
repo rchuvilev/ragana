@@ -1,10 +1,11 @@
-// Эмбеддер multilingual-e5-small поверх вшитых в бинарь файлов.
+// The multilingual-e5-small embedder on top of the files embedded into
+// the binary.
 //
-// Все обходы для Alpine/musl вынесены в src/runtime.ts — там же причины
-// каждого. Здесь остаётся только то, что специфично для этой модели.
+// Every Alpine/musl workaround lives in src/runtime.ts, together with
+// the reason for each. Only what is specific to this model stays here.
 //
-// ЗАМЕРЕНО: загрузка 5.7-7.7 с, эмбеддинг 205 мс/текст, батч 24 даёт
-// 139 мс/текст (ускорение 1.75x против одиночной обработки).
+// MEASURED: loading 5.7-7.7 s, embedding 205 ms per text, a batch of 24
+// gives 139 ms per text (a 1.75x speed-up over one-by-one processing).
 
 import { EMBEDDER_FILES, isCompiled } from './assets.ts';
 import { loadTransformers, serveModelFiles } from './runtime.ts';
@@ -15,24 +16,24 @@ const DIM = 384;
 
 export interface EmbedderInfo {
   compiled: boolean;
-  modelFrom: 'бинарь' | 'диск';
+  modelFrom: 'binary' | 'disk';
 }
 
-/** Диагностика: откуда взялись файлы модели. */
+/** Diagnostics: where the model files came from. */
 export function embedderInfo(): EmbedderInfo {
   return {
     compiled: isCompiled(),
-    modelFrom: isCompiled() ? 'бинарь' : 'диск',
+    modelFrom: isCompiled() ? 'binary' : 'disk',
   };
 }
 
 export async function createEmbedder(): Promise<Embedder> {
-  // Загрузка библиотеки и все обходы для musl — в src/runtime.ts,
-  // единой точке для эмбеддера, ASR и Florence-2. Раньше этот код был
-  // скопирован в три файла.
+  // Loading the library and all the musl workarounds live in
+  // src/runtime.ts, the single point for the embedder, ASR and
+  // Florence-2. This code used to be copied into three files.
   const lib = await loadTransformers();
   serveModelFiles(lib, 'multilingual-e5-small/', EMBEDDER_FILES, {
-    // Разные сборки просят то model.onnx, то квантованный вариант
+    // Different builds ask for model.onnx or for the quantized variant
     'onnx/model.onnx': 'onnx/model_quantized.onnx',
   });
 

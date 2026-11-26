@@ -31,53 +31,53 @@ const CHUNKS = [
 ];
 const byId = new Map(CHUNKS.map((c) => [c.id, c]));
 
-test('link присоединяет текст чанков', () => {
+test("link attaches the chunks' text", () => {
   const r = link([{ id: 'p#0', score: 0.9 }], byId);
   assert.equal(r.length, 1);
   assert.equal(r[0]?.chunk.text, SRC.slice(0, 28));
   assert.equal(r[0]?.score, 0.9);
 });
 
-test('link определяет источник по ranks', () => {
+test('link determines the source from ranks', () => {
   const r = link([
     { id: 'p#0', score: 1, ranks: [1, 2] },
     { id: 'p#1', score: 1, ranks: [1, -1] },
     { id: 'p#2', score: 1, ranks: [-1, 1] },
   ], byId, { limit: 9 });
-  assert.equal(r[0]?.via, 'hybrid', 'найден обоими');
-  assert.equal(r[1]?.via, 'lexical', 'только BM25');
-  assert.equal(r[2]?.via, 'vector', 'только вектор');
+  assert.equal(r[0]?.via, 'hybrid', 'found by both');
+  assert.equal(r[1]?.via, 'lexical', 'BM25 only');
+  assert.equal(r[2]?.via, 'vector', 'the vector only');
 });
 
-test('link соблюдает limit', () => {
+test('link respects limit', () => {
   const many = CHUNKS.map((c) => ({ id: c.id, score: 1 }));
   assert.equal(link(many, byId, { limit: 2 }).length, 2);
 });
 
-test('🔴 ссылка на удалённый чанк не падает, но ВИДНА через dropped()', () => {
+test('🔴 a reference to a deleted chunk does not crash but IS VISIBLE through dropped()', () => {
   const ranked = [{ id: 'p#0', score: 1 }, { id: 'ghost#9', score: 1 }];
   const r = link(ranked, byId);
-  assert.equal(r.length, 1, 'призрак не попал в выдачу');
-  assert.deepEqual(dropped(ranked, byId), ['ghost#9'], 'но зафиксирован');
+  assert.equal(r.length, 1, 'the ghost did not reach the results');
+  assert.deepEqual(dropped(ranked, byId), ['ghost#9'], 'but it was recorded');
 });
 
-test('dropped пуст, когда всё на месте (контроль)', () => {
+test('dropped is empty when everything is in place (control)', () => {
   assert.deepEqual(dropped([{ id: 'p#0' }], byId), []);
 });
 
-test('🟢 mergeAdjacent склеивает пересекающиеся чанки одного файла', () => {
+test('🟢 mergeAdjacent joins overlapping chunks of one file', () => {
   const cites = [
     { chunk: ch('a', 'f.txt', 0, 30), score: 0.9, via: /** @type {const} */ ('vector') },
     { chunk: ch('b', 'f.txt', 20, 50), score: 0.8, via: /** @type {const} */ ('vector') },
   ];
   const m = mergeAdjacent(cites);
-  assert.equal(m.length, 1, 'склеились в один');
+  assert.equal(m.length, 1, 'they merged into one');
   assert.equal(m[0]?.chunk.start, 0);
   assert.equal(m[0]?.chunk.end, 50);
-  assert.equal(m[0]?.score, 0.9, 'берётся лучшая оценка');
+  assert.equal(m[0]?.score, 0.9, 'the best score is taken');
 });
 
-test('mergeAdjacent НЕ склеивает разные файлы', () => {
+test('mergeAdjacent does NOT join different files', () => {
   const cites = [
     { chunk: ch('a', 'f1.txt', 0, 30), score: 0.9, via: /** @type {const} */ ('vector') },
     { chunk: ch('b', 'f2.txt', 10, 40), score: 0.8, via: /** @type {const} */ ('vector') },
@@ -85,31 +85,31 @@ test('mergeAdjacent НЕ склеивает разные файлы', () => {
   assert.equal(mergeAdjacent(cites).length, 2);
 });
 
-test('mergeAdjacent НЕ склеивает далёкие фрагменты одного файла (контроль)', () => {
+test('mergeAdjacent does NOT join distant chunks of one file (control)', () => {
   const cites = [
     { chunk: ch('a', 'f.txt', 0, 10), score: 0.9, via: /** @type {const} */ ('vector') },
     { chunk: ch('b', 'f.txt', 60, 80), score: 0.8, via: /** @type {const} */ ('vector') },
   ];
-  assert.equal(mergeAdjacent(cites).length, 2, 'разрыв сохранён');
+  assert.equal(mergeAdjacent(cites).length, 2, 'the gap is preserved');
 });
 
-test('rehydrate восстанавливает дословный текст после склейки', () => {
+test('rehydrate restores the verbatim text after a merge', () => {
   const cites = [
     { chunk: ch('a', 'polis.txt', 0, 28), score: 0.9, via: /** @type {const} */ ('vector') },
     { chunk: ch('b', 'polis.txt', 25, 60), score: 0.8, via: /** @type {const} */ ('vector') },
   ];
   const merged = mergeAdjacent(cites);
-  assert.equal(merged[0]?.chunk.text, '', 'после склейки текст обнулён');
+  assert.equal(merged[0]?.chunk.text, '', 'after the merge the text is cleared');
   const full = rehydrate(merged, () => SRC);
-  assert.equal(full[0]?.chunk.text, SRC.slice(0, 60), 'дословная вырезка исходника');
+  assert.equal(full[0]?.chunk.text, SRC.slice(0, 60), 'a verbatim slice of the source');
 });
 
-test('rehydrate не трогает нетронутые цитаты', () => {
+test('rehydrate leaves untouched citations alone', () => {
   const cites = [{ chunk: ch('a', 'polis.txt', 0, 28), score: 1, via: /** @type {const} */ ('vector') }];
-  assert.equal(rehydrate(cites, () => 'ДРУГОЕ')[0]?.chunk.text, SRC.slice(0, 28));
+  assert.equal(rehydrate(cites, () => 'SOMETHING ELSE')[0]?.chunk.text, SRC.slice(0, 28));
 });
 
-// ---- валидатор структуры ----
+// ---- the structure validator ----
 
 const good = {
   sections: [
@@ -118,72 +118,72 @@ const good = {
   ],
 };
 
-test('🟢 валидная структура проходит', () => {
+test('🟢 a valid structure passes', () => {
   assert.deepEqual(validateStructure(good, byId), []);
 });
 
-test('🔴 ССЫЛКА НА НЕСУЩЕСТВУЮЩИЙ ЧАНК — главный случай', () => {
-  // именно это делает модель, когда галлюцинирует источник
-  const bad = { sections: [{ heading: 'X', refs: [{ chunkId: 'выдумка#42' }] }] };
+test('🔴 A REFERENCE TO A NON-EXISTENT CHUNK — the main case', () => {
+  // this is exactly what a model does when it hallucinates a source
+  const bad = { sections: [{ heading: 'X', refs: [{ chunkId: 'invention#42' }] }] };
   const errs = validateStructure(bad, byId);
   assert.equal(errs.length, 1);
-  assert.match(errs[0] ?? '', /не существует/);
+  assert.match(errs[0] ?? '', /does not exist/);
 });
 
-test('🔴 интервал за границами чанка', () => {
+test("🔴 an interval outside the chunk's bounds", () => {
   const bad = { sections: [{ heading: 'X', refs: [{ chunkId: 'p#0', start: 0, end: 9999 }] }] };
-  assert.match(validateStructure(bad, byId)[0] ?? '', /вне чанка/);
+  assert.match(validateStructure(bad, byId)[0] ?? '', /outside a chunk/);
 });
 
-test('отрицательный и вывернутый интервал', () => {
+test('a negative and an inverted interval', () => {
   assert.ok(validateStructure(
     { sections: [{ heading: 'X', refs: [{ chunkId: 'p#0', start: -5, end: 10 }] }] }, byId).length);
   assert.ok(validateStructure(
     { sections: [{ heading: 'X', refs: [{ chunkId: 'p#0', start: 20, end: 5 }] }] }, byId).length);
 });
 
-test('нецелые границы отвергаются', () => {
+test('non-integer bounds are rejected', () => {
   const bad = { sections: [{ heading: 'X', refs: [{ chunkId: 'p#0', start: 1.5, end: 10 }] }] };
-  assert.match(validateStructure(bad, byId)[0] ?? '', /нецелые/);
+  assert.match(validateStructure(bad, byId)[0] ?? '', /non-integer/);
 });
 
-test('мусор вместо структуры', () => {
-  for (const junk of [null, 'строка', 42, [], {}, { sections: 'нет' }, { sections: [] }]) {
-    assert.ok(validateStructure(junk, byId).length > 0, `${JSON.stringify(junk)} должен быть отвергнут`);
+test('junk instead of a structure', () => {
+  for (const junk of [null, 'a string', 42, [], {}, { sections: 'no' }, { sections: [] }]) {
+    assert.ok(validateStructure(junk, byId).length > 0, `${JSON.stringify(junk)} has to be rejected`);
   }
 });
 
-test('пустой heading и пустые refs отвергаются', () => {
+test('an empty heading and empty refs are rejected', () => {
   assert.ok(validateStructure({ sections: [{ heading: '', refs: [{ chunkId: 'p#0' }] }] }, byId).length);
   assert.ok(validateStructure({ sections: [{ heading: 'X', refs: [] }] }, byId).length);
 });
 
-test('ошибки собираются по ВСЕМ секциям, а не только первой', () => {
+test('errors are collected over ALL sections, not just the first', () => {
   const bad = {
     sections: [
-      { heading: 'X', refs: [{ chunkId: 'нет#1' }] },
-      { heading: 'Y', refs: [{ chunkId: 'нет#2' }] },
+      { heading: 'X', refs: [{ chunkId: 'none#1' }] },
+      { heading: 'Y', refs: [{ chunkId: 'none#2' }] },
     ],
   };
   assert.equal(validateStructure(bad, byId).length, 2);
 });
 
-test('🟢 renderStructure ЦИТИРУЕТ дословно, не порождает текст', () => {
+test('🟢 renderStructure QUOTES verbatim and does not produce text', () => {
   const r = renderStructure(good, byId);
   assert.equal(r.length, 2);
-  assert.equal(r[0]?.heading, 'Размер франшизы', 'заголовок от модели — допустимо');
-  // а текст обязан быть вырезкой из чанка
+  assert.equal(r[0]?.heading, 'Размер франшизы', 'a heading from the model is allowed');
+  // while the text has to be a slice of the chunk
   assert.equal(r[0]?.quotes[0]?.text, byId.get('p#0')?.text);
-  assert.ok(SRC.includes(r[0]?.quotes[0]?.text ?? '@@@'), 'цитата есть в исходнике');
+  assert.ok(SRC.includes(r[0]?.quotes[0]?.text ?? '@@@'), 'the citation exists in the source');
   assert.equal(r[1]?.quotes[0]?.text, byId.get('p#1')?.text.slice(0, 10));
 });
 
-test('renderStructure проставляет страницу, если она есть', () => {
+test('renderStructure fills in the page when there is one', () => {
   const r = renderStructure(good, byId);
   assert.equal(r[0]?.quotes[0]?.page, 1);
 });
 
-test('sourceLabel: имя файла и страница', () => {
-  assert.equal(sourceLabel(ch('x', 'a/b/polis.pdf', 0, 5, 0, 3)), 'polis.pdf, с. 3');
+test('sourceLabel: the file name and the page', () => {
+  assert.equal(sourceLabel(ch('x', 'a/b/polis.pdf', 0, 5, 0, 3)), 'polis.pdf, p. 3');
   assert.equal(sourceLabel(ch('x', 'notes.txt', 0, 5)), 'notes.txt');
 });

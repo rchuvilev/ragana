@@ -1,31 +1,31 @@
-// Florence-2: распознавание текста, таблиц и описание изображений.
+// Florence-2: text and table recognition, and image descriptions.
 //
-// ЗАЧЕМ, КОГДА ЕСТЬ TESSERACT. Tesseract отдаёт ПЛОСКИЙ текст: колонки
-// таблицы слипаются в кашу — на реальном PDF с рейсами получилось
-// «115:2020:504h 30mNonstopRyanair». Florence-2 умеет структуру и, в
-// отличие от tesseract, описывает изображения БЕЗ текста (схемы,
-// графики, фотографии), где tesseract возвращает пустоту.
+// WHY, WHEN THERE IS TESSERACT. Tesseract returns FLAT text: table
+// columns congeal into mush — on a real PDF with flights it produced
+// "115:2020:504h 30mNonstopRyanair". Florence-2 can do structure and,
+// unlike tesseract, describes images WITHOUT text (diagrams, charts,
+// photographs) where tesseract returns nothing.
 //
-// ЦЕНА: 265 МБ в int8 (vision 89 + decoder 94 + encoder 42 + embed 38).
-// Это АВТОРЕГРЕССИОННАЯ модель — она порождает текст токен за токеном,
-// а не распознаёт за один проход. Замер той же архитектуры в этом
-// проекте (whisper-base): 16.4 с на 3.7 с аудио, ×4.4 реального времени.
-// Поэтому Florence-2 — не замена tesseract, а дополнение по требованию.
+// THE PRICE: 265 MB in int8 (vision 89 + decoder 94 + encoder 42 +
+// embed 38). It is an AUTOREGRESSIVE model — it produces text token by
+// token instead of recognising it in a single pass. The same
+// architecture measured in this project (whisper-base): 16.4 s for
+// 3.7 s of audio, x4.4 real time. Hence Florence-2 is not a
+// replacement for tesseract but an on-demand complement.
 //
-// Задачи задаются специальными токенами промпта — это не текст на
-// естественном языке, а фиксированные метки, которые модель обучена
-// распознавать.
+// Tasks are specified by special prompt tokens — these are not natural
+// language but fixed labels the model was trained to recognise.
 
 import { pathToFileURL } from 'node:url';
 import { FLORENCE_FILES } from './assets.ts';
 import { loadTransformers, serveModelFiles } from './runtime.ts';
 
-/** Режимы Florence-2, применимые к нашей задаче. */
+/** The Florence-2 modes applicable to our task. */
 export type VisionTask =
-  | 'ocr'           // просто текст
-  | 'ocr_regions'   // текст с координатами блоков — основа для таблиц
-  | 'caption'       // краткое описание изображения
-  | 'caption_long'; // подробное описание
+  | 'ocr'           // plain text
+  | 'ocr_regions'   // text with block coordinates — the basis for tables
+  | 'caption'       // a short description of the image
+  | 'caption_long'; // a detailed description
 
 const PROMPTS: Record<VisionTask, string> = {
   ocr: '<OCR>',
@@ -39,16 +39,17 @@ const MODEL_ID = 'onnx-community/Florence-2-base';
 export interface VisionResult {
   task: VisionTask;
   text: string;
-  /** Блоки с координатами — только для ocr_regions. */
+  /** Blocks with coordinates — only for ocr_regions. */
   regions?: Array<{ text: string; box: number[] }>;
 }
 
 let cached: Record<string, unknown> | null = null;
 
 /**
- * Поднимает Florence-2.
+ * Brings Florence-2 up.
  *
- * Обходы для musl — в src/runtime.ts, единой точке для всех трёх моделей.
+ * The musl workarounds live in src/runtime.ts, the single point for all
+ * three models.
  */
 async function loadModel(onProgress?: (n: string) => void): Promise<Record<string, unknown>> {
   if (cached) return cached;
@@ -58,7 +59,7 @@ async function loadModel(onProgress?: (n: string) => void): Promise<Record<strin
 
   const { AutoProcessor, AutoTokenizer, Florence2ForConditionalGeneration } = lib as any;
 
-  onProgress?.('загрузка Florence-2 (265 МБ, первый запуск дольше)');
+  onProgress?.('loading Florence-2 (265 MB, the first run takes longer)');
   const [processor, tokenizer, model] = await Promise.all([
     AutoProcessor.from_pretrained(MODEL_ID),
     AutoTokenizer.from_pretrained(MODEL_ID),
@@ -78,10 +79,10 @@ async function loadModel(onProgress?: (n: string) => void): Promise<Record<strin
 }
 
 /**
- * Прогоняет изображение через Florence-2.
+ * Runs an image through Florence-2.
  *
- * @param imagePath путь к файлу изображения
- * @param task какую задачу решать
+ * @param imagePath path to the image file
+ * @param task which task to solve
  */
 export async function runVision(
   imagePath: string,
@@ -93,12 +94,12 @@ export async function runVision(
 
   onProgress?.(`Florence-2: ${task}`);
 
-  // 🔴 RawImage.fromURL в этой сборке падает с 'sharp_default is not a
-  // function': библиотека импортирует sharp как CommonJS-модуль, а после
-  // переписывания импортов на абсолютные пути (нужного для вшивания в
-  // бинарь) интероп ломается. Поэтому изображение декодируется здесь
-  // самостоятельно — заодно уходит нативная зависимость от sharp,
-  // которую всё равно нельзя вшить в бинарь.
+  // 🔴 RawImage.fromURL in this build fails with 'sharp_default is not
+  // a function': the library imports sharp as a CommonJS module, and
+  // after rewriting the imports to absolute paths (which embedding into
+  // the binary requires) the interop breaks. So the image is decoded
+  // here by ourselves — which also removes the native dependency on
+  // sharp, something that cannot be embedded into the binary anyway.
   const image = await decodeImage(imagePath, RawImage);
   const vision = await processor(image);
 
@@ -108,8 +109,8 @@ export async function runVision(
   const generated = await model.generate({
     ...textInputs,
     ...vision,
-    // 1024 хватает на страницу текста; больше — только дольше, а
-    // Florence-2 и так медленный из-за авторегрессии
+    // 1024 is enough for a page of text; more only costs time, and
+    // Florence-2 is already slow because of its autoregression
     max_new_tokens: 1024,
     num_beams: 1,
     do_sample: false,
@@ -136,18 +137,19 @@ export async function runVision(
 }
 
 /**
- * Декодирует изображение в RawImage через системный ImageMagick.
+ * Decodes an image into a RawImage through the system ImageMagick.
  *
- * Возвращается сырой RGB: формат, который RawImage принимает напрямую.
- * magick уже требуется для подготовки иконок и есть в большинстве
- * систем; при его отсутствии будет понятная ошибка, а не падение внутри
- * чужой библиотеки.
+ * Raw RGB comes back: the format RawImage accepts directly. magick is
+ * already required for preparing the icons and exists on most systems;
+ * when it is absent the error is understandable rather than a crash
+ * inside somebody else's library.
  */
 async function decodeImage(path: string, RawImage: any, size = 768): Promise<any> {
-  // Изображение приводится к нужному размеру ЗДЕСЬ, а не в процессоре
-  // библиотеки: тот вызывает sharp для resize, и интероп снова ломается.
-  // Растягиваем принудительно (знак !), потому что Florence-2 обучен на
-  // квадратном входе 768x768 и сам пропорции не восстанавливает.
+  // The image is brought to the required size HERE and not in the
+  // library's processor: that one calls sharp to resize, and the
+  // interop breaks again. We stretch it forcibly (the ! sign) because
+  // Florence-2 was trained on a square 768x768 input and does not
+  // restore the aspect ratio by itself.
   const proc = Bun.spawn(
     ['magick', path, '-strip', '-colorspace', 'sRGB',
      '-resize', `${size}x${size}!`, '-depth', '8', 'rgb:-'],
@@ -156,20 +158,20 @@ async function decodeImage(path: string, RawImage: any, size = 768): Promise<any
   const raw = Buffer.from(await new Response(proc.stdout).arrayBuffer());
   if ((await proc.exited) !== 0 || raw.length === 0) {
     const err = await new Response(proc.stderr).text();
-    throw new Error(`не удалось прочитать изображение ${path}: ${err.slice(0, 120)}`);
+    throw new Error(`could not read the image ${path}: ${err.slice(0, 120)}`);
   }
 
-  // Контроль: длина буфера обязана совпасть с size*size*3, иначе
-  // раскладка каналов поедет и модель получит мусор
+  // A control: the buffer length has to match size*size*3, otherwise
+  // the channel layout shifts and the model receives garbage
   const expected = size * size * 3;
   if (raw.length !== expected) {
-    throw new Error(`размер данных ${raw.length} != ожидаемого ${expected}`);
+    throw new Error(`data size ${raw.length} != the expected ${expected}`);
   }
 
   return new RawImage(new Uint8ClampedArray(raw), size, size, 3);
 }
 
-/** Выгружает модель из памяти: 265 МБ держать между командами незачем. */
+/** Unloads the model from memory: there is no reason to keep 265 MB between commands. */
 export function unloadVision(): void {
   cached = null;
 }

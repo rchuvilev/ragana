@@ -1,13 +1,14 @@
-// Контракт хранилища «ключ-значение» поверх разных платформ.
+// A key-value storage contract across different platforms.
 //
-// ЗАЧЕМ. Модули cache и cooccurrence — чистая логика, но оба завязаны на
-// bun:sqlite, которого в браузере нет. Абстракция позволяет писать логику
-// один раз: Bun подставляет SQLite, браузер — IndexedDB.
+// WHY. The cache and cooccurrence modules are pure logic, yet both were
+// tied to bun:sqlite, which does not exist in a browser. The
+// abstraction lets the logic be written once: Bun substitutes SQLite,
+// the browser IndexedDB.
 //
-// Контракт намеренно узкий: get / set / delete / iterate по префиксу.
-// Полноценный SQL в браузере пришлось бы эмулировать (wa-sqlite, 2.2 МБ,
-// требует OPFS, недоступного в расширении) — а для наших задач нужен
-// именно этот минимум.
+// The contract is deliberately narrow: get / set / delete / iterate by
+// prefix. Full SQL in the browser would have to be emulated (wa-sqlite,
+// 2.2 MB, requires OPFS, which is unavailable in an extension) — while
+// this minimum is exactly what our tasks need.
 
 /**
  * @typedef {object} KvStore
@@ -21,12 +22,12 @@
  */
 
 /**
- * Хранилище в памяти.
+ * In-memory storage.
  *
- * Нужно не только для тестов: в браузере индекс можно держать целиком в
- * памяти на время сессии, а в IndexedDB сбрасывать пачкой — так
- * избегаются тысячи мелких транзакций, каждая из которых на телефоне
- * стоит миллисекунды.
+ * Needed not only for tests: in the browser the index can be kept
+ * entirely in memory for the session and flushed to IndexedDB in one
+ * batch — that avoids thousands of small transactions, each of which
+ * costs milliseconds on a phone.
  *
  * @returns {KvStore}
  */
@@ -45,8 +46,8 @@ export function memoryKv() {
       data.delete(key);
     },
     async *scan(prefix) {
-      // Копия ключей: вызывающий может удалять по ходу обхода, а
-      // изменение Map во время итерации даёт неопределённое поведение.
+      // A copy of the keys: the caller may delete while walking, and
+      // mutating a Map during iteration is undefined behaviour.
       for (const key of [...data.keys()]) {
         if (!key.startsWith(prefix)) continue;
         const value = data.get(key);
@@ -72,8 +73,9 @@ export function memoryKv() {
 }
 
 /**
- * Хранилище поверх IndexedDB — единственного, доступного одинаково в
- * браузере, Android WebView и service worker расширения.
+ * Storage on top of IndexedDB — the only one available the same way in
+ * a browser, in an Android WebView and in an extension's service
+ * worker.
  *
  * @param {IDBFactory} factory
  * @param {string} [dbName]
@@ -102,14 +104,15 @@ export async function indexedDbKv(factory, dbName = 'ragana-kv', storeName = 'kv
     req.onerror = () => rej(req.error);
   });
 
-  // IDBTransaction завершается oncomplete, НЕ onsuccess — ожидание через
-  // onsuccess висело бы вечно (этот дефект уже ловился тестом в
+  // An IDBTransaction finishes with oncomplete, NOT onsuccess —
+  // waiting on onsuccess would hang forever (this defect has already
+  // been caught by a test in
   // core/snapshots-db.mjs).
   /** @param {IDBTransaction} tx */
   const txDone = (tx) => new Promise((res, rej) => {
     tx.oncomplete = () => res(undefined);
     tx.onerror = () => rej(tx.error);
-    tx.onabort = () => rej(tx.error ?? new Error('транзакция отменена'));
+    tx.onabort = () => rej(tx.error ?? new Error('transaction aborted'));
   });
 
   return {
@@ -131,8 +134,8 @@ export async function indexedDbKv(factory, dbName = 'ragana-kv', storeName = 'kv
     async *scan(prefix) {
       const tx = db.transaction([storeName], 'readonly');
       const store = tx.objectStore(storeName);
-      // Диапазон по префиксу: '\uffff' — старший код, поэтому верхняя
-      // граница покрывает все ключи с этим началом.
+      // A range by prefix: '\uffff' is the highest code, so the upper
+      // bound covers every key that starts this way.
       const range = prefix
         ? IDBKeyRange.bound(prefix, prefix + '\uffff')
         : undefined;
@@ -171,7 +174,7 @@ export async function indexedDbKv(factory, dbName = 'ragana-kv', storeName = 'kv
   };
 }
 
-// --- помощники для типизированных значений ---
+// --- helpers for typed values ---
 
 /**
  * @param {Float32Array} vec
@@ -186,8 +189,8 @@ export function packVector(vec) {
  * @returns {Float32Array}
  */
 export function unpackVector(bytes) {
-  // Копия, а не вид: исходный буфер может быть переиспользован
-  // хранилищем, и тогда вектор молча испортится.
+  // A copy and not a view: the original buffer may be reused by the
+  // storage, and then the vector would silently be corrupted.
   const copy = new Uint8Array(bytes);
   return new Float32Array(copy.buffer, 0, copy.byteLength / 4);
 }

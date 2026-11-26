@@ -1,27 +1,27 @@
-// Отрисовка прогресса в терминале.
+// Progress rendering in the terminal.
 //
-// Индексация идёт минутами (замерено: 47 с на 3 файла, из них 6 с —
-// загрузка модели), поэтому молчащий вывод выглядит как зависание.
-// Показываем фазу, файл и оценку оставшегося времени.
+// Indexing runs for minutes (measured: 47 s for 3 files, 6 s of that
+// being model loading), so silent output looks like a hang. We show the
+// phase, the file and an estimate of the time left.
 
 import { basename } from 'node:path';
 import type { Progress } from './types.ts';
 
 const PHASE_LABEL: Record<Progress['phase'], string> = {
-  scan: 'обход',
-  extract: 'расшифровка',
-  chunk: 'разбиение',
-  embed: 'векторизация',
-  store: 'запись',
-  done: 'готово',
+  scan: 'scanning',
+  extract: 'extracting',
+  chunk: 'chunking',
+  embed: 'embedding',
+  store: 'storing',
+  done: 'done',
 };
 
-/** Секунды -> «2 мин 15 с». */
+/** Seconds -> "2 min 15 s". */
 export function humanEta(sec: number): string {
-  if (sec < 60) return `${sec} с`;
+  if (sec < 60) return `${sec} s`;
   const m = Math.floor(sec / 60);
   const s = sec % 60;
-  return s === 0 ? `${m} мин` : `${m} мин ${s} с`;
+  return s === 0 ? `${m} min` : `${m} min ${s} s`;
 }
 
 export function formatProgress(p: Progress): string {
@@ -29,29 +29,29 @@ export function formatProgress(p: Progress): string {
   const bar = p.total > 0 ? `${String(pct).padStart(3)}%` : '   ';
   const phase = PHASE_LABEL[p.phase];
   const file = p.file ? ` ${basename(p.file)}` : '';
-  // Примечание не печатается, если оно повторяет название фазы:
-  // выходило «обход обход папки», что выглядит как сбой вывода.
+  // The note is not printed when it repeats the phase name: that used to
+  // produce "scanning scanning folder", which reads as broken output.
   const note = p.note && p.note !== phase && !p.note.startsWith(phase)
     ? ` ${p.note}` : '';
   const eta = p.etaSec !== undefined && p.etaSec > 0
-    ? `  ещё ~${humanEta(p.etaSec)}` : '';
+    ? `  ~${humanEta(p.etaSec)} left` : '';
   return `${bar} ${phase}${file}${note}${eta}`;
 }
 
 const isTty = process.stdout.isTTY === true;
-// TUI запускает бинарь дочерним процессом, где TTY нет. Без этого флага
-// прогресс молчал бы, и интерфейс показывал бы пустой экран всю
-// индексацию — то есть выглядел бы зависшим.
+// The TUI runs the binary as a child process, where there is no TTY.
+// Without this flag progress would stay silent and the interface would
+// show an empty screen for the whole indexing run — that is, look hung.
 const plain = process.env.RAGANA_PLAIN_PROGRESS === '1';
 let lastLength = 0;
 let lastPlain = '';
 
 /**
- * Пишет прогресс в одну строку.
+ * Writes progress on a single line.
  *
- * Вне TTY возврат каретки превратил бы вывод в мусор, поэтому там
- * печатаются обычные строки — но только при изменении текста, иначе
- * на каждую пачку векторов приходилась бы новая строка.
+ * Outside a TTY a carriage return would turn the output into garbage,
+ * so there we print ordinary lines — but only when the text changes,
+ * otherwise every batch of vectors would cost a new line.
  */
 export function renderProgress(p: Progress): void {
   if (plain) {

@@ -13,7 +13,7 @@ import { missingAssets, assetStatus } from '../src/setup.ts';
 
 const tmp = () => `/tmp/ragana-ws-${Math.random().toString(36).slice(2)}`;
 
-test('раскладка строится рядом с указанным каталогом', () => {
+test('the layout is built next to the given directory', () => {
   const l = layoutOf('/opt/app');
   expect(l.root).toBe('/opt/app/ragana');
   expect(l.dbFile).toBe('/opt/app/ragana/ragana-db.sqlite');
@@ -22,15 +22,15 @@ test('раскладка строится рядом с указанным ка�
   expect(l.searchesDir).toBe('/opt/app/ragana/searches');
 });
 
-test('🟢 первый запуск создаёт всё необходимое', async () => {
+test('🟢 the first run creates everything needed', async () => {
   const base = tmp();
   const { layout, created } = await ensureWorkspace(base);
   expect(created).toBe(true);
   expect(await Bun.file(layout.registryFile).exists()).toBe(true);
-  // подсказка внутри папки — пользователь откроет её через --open
-  expect(await Bun.file(join(layout.docsDir, 'ПРОЧТИ-МЕНЯ.md')).exists()).toBe(true);
-  // Файл создаётся С ПРАВИЛАМИ по умолчанию, а не пустым {}: иначе о
-  // существовании правил можно узнать только из документации.
+  // a hint inside the folder — the user opens it through --open
+  expect(await Bun.file(join(layout.docsDir, 'README.md')).exists()).toBe(true);
+  // The file is created WITH THE DEFAULT RULES and not as an empty {}:
+  // otherwise the rules could only be learnt from the documentation.
   expect(await loadKnowledgeBase(layout.registryFile)).toEqual({
     excludeFileRegex: '',
     excludeFileMoreXMb: 1.5,
@@ -39,7 +39,7 @@ test('🟢 первый запуск создаёт всё необходимо�
   await rm(base, { recursive: true, force: true });
 });
 
-test('повторный запуск ничего не перезаписывает', async () => {
+test('a repeat run overwrites nothing', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   await saveKnowledgeBase(layout.registryFile, {
@@ -48,19 +48,19 @@ test('повторный запуск ничего не перезаписыва
 
   const again = await ensureWorkspace(base);
   expect(again.created).toBe(false);
-  // реестр обязан уцелеть, иначе каждый запуск = полная переиндексация
+  // the registry has to survive, otherwise every run is a full reindex
   expect((await loadKnowledgeBase(layout.registryFile)).filesProcessed)
     .toEqual({ 'a.txt': 'HASH' });
   await rm(base, { recursive: true, force: true });
 });
 
-test('повреждённый реестр читается как пустой, а не падает', async () => {
+test('a corrupted registry reads as empty instead of crashing', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
-  await writeFile(layout.registryFile, '{это не json', 'utf8');
-  // Пустой реестр = полная переиндексация: медленно, но корректно.
-  // Файл создаётся С ПРАВИЛАМИ по умолчанию, а не пустым {}: иначе о
-  // существовании правил можно узнать только из документации.
+  await writeFile(layout.registryFile, '{this is not json', 'utf8');
+  // An empty registry means a full reindex: slow but correct.
+  // The rules keep their defaults: a corrupted file must not silently
+  // turn off the filtering.
   expect(await loadKnowledgeBase(layout.registryFile)).toEqual({
     excludeFileRegex: '',
     excludeFileMoreXMb: 1.5,
@@ -69,19 +69,19 @@ test('повреждённый реестр читается как пустой
   await rm(base, { recursive: true, force: true });
 });
 
-test('реестр сохраняется отсортированным', async () => {
+test('the registry is saved sorted', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   await saveKnowledgeBase(layout.registryFile, {
     ...DEFAULT_KB, filesProcessed: { 'b': '2', 'a': '1', 'c': '3' },
   });
   const raw = await Bun.file(layout.registryFile).text();
-  // Отсортированный ключами файл даёт осмысленный diff в git
+  // A file sorted by key gives a meaningful diff in git
   expect(Object.keys(JSON.parse(raw).filesProcessed)).toEqual(['a', 'b', 'c']);
   await rm(base, { recursive: true, force: true });
 });
 
-test('🔴 diff реестра: новый, изменённый, удалённый, неизменный', () => {
+test('🔴 registry diff: new, changed, removed, unchanged', () => {
   const current = new Map([
     ['keep.txt', 'H1'],
     ['edit.txt', 'H2new'],
@@ -98,24 +98,24 @@ test('🔴 diff реестра: новый, изменённый, удалённ
   expect(d.added).toEqual(['fresh.txt']);
   expect(d.removed).toEqual(['gone.txt']);
   expect(hasWork(d)).toBe(true);
-  expect(describeDiff(d)).toMatch(/новых 1.*изменённых 1.*удалённых 1/);
+  expect(describeDiff(d)).toMatch(/new 1.*changed 1.*removed 1/);
 });
 
-test('diff без изменений — работы нет', () => {
+test('a diff with no changes means no work', () => {
   const d = diffRegistry(new Map([['a', 'H']]), { a: 'H' });
   expect(hasWork(d)).toBe(false);
-  expect(describeDiff(d)).toMatch(/всё актуально: 1/);
+  expect(describeDiff(d)).toMatch(/everything is up to date: 1/);
 });
 
-test('🔴 расшифровки НЕ попадают в реестр как документы', async () => {
-  // Иначе правка оригинала порождала бы два «изменённых файла», и
-  // расшифровка индексировалась бы дважды — сама по себе и как
-  // производная.
+test('🔴 transcripts do NOT enter the registry as documents', async () => {
+  // Otherwise editing an original would produce two "changed files",
+  // and the transcript would be indexed twice — on its own and as a
+  // derivative.
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   await writeFile(join(layout.docsDir, 'doc.pdf'), 'fake pdf', 'utf8');
-  await writeFile(join(layout.docsDir, 'doc.pdf.md'), '## [с. 1]\n\nтекст', 'utf8');
-  await writeFile(join(layout.docsDir, 'заметка.md'), 'обычный markdown', 'utf8');
+  await writeFile(join(layout.docsDir, 'doc.pdf.md'), '## [p. 1]\n\ntext', 'utf8');
+  await writeFile(join(layout.docsDir, 'заметка.md'), 'ordinary markdown', 'utf8');
 
   const files = await scanDocs(layout.docsDir);
   const names = files.map((f) => f.rel).sort();
@@ -125,7 +125,7 @@ test('🔴 расшифровки НЕ попадают в реестр как �
   await rm(base, { recursive: true, force: true });
 });
 
-test('обход заходит во вложенные папки', async () => {
+test('the walk descends into nested folders', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   await mkdir(join(layout.docsDir, 'а/б'), { recursive: true });
@@ -135,26 +135,26 @@ test('обход заходит во вложенные папки', async () =>
   await rm(base, { recursive: true, force: true });
 });
 
-test('хэш меняется вместе с содержимым', async () => {
+test('the hash changes together with the content', async () => {
   const f = `/tmp/ragana-hash-${Date.now()}.txt`;
-  await writeFile(f, 'первая версия', 'utf8');
+  await writeFile(f, 'first version', 'utf8');
   const h1 = await hashFile(f);
-  await writeFile(f, 'вторая версия', 'utf8');
+  await writeFile(f, 'second version', 'utf8');
   const h2 = await hashFile(f);
   expect(h1).not.toBe(h2);
   expect(h1).toMatch(/^[0-9a-f]{64}$/);
   await rm(f, { force: true });
 });
 
-test('имя файла истории — формат из требований', () => {
+test('the history file name follows the required format', () => {
   const name = searchFileName(new Date(2026, 10, 25, 14, 5, 3, 42));
   expect(name).toBe('2026-11-25---14-05-03---042.json');
-  // лексическая сортировка обязана совпадать с хронологической
+  // lexicographic sorting has to match chronological order
   const later = searchFileName(new Date(2026, 10, 25, 14, 5, 3, 43));
   expect(later > name).toBe(true);
 });
 
-test('🟢 история поиска пишется в формате {промпт: {путь: результат}}', async () => {
+test('🟢 the search history is written as {prompt: {path: result}}', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   const file = await writeSearchLog(layout.searchesDir, 'какая франшиза', [
@@ -167,7 +167,7 @@ test('🟢 история поиска пишется в формате {про�
   await rm(base, { recursive: true, force: true });
 });
 
-test('несколько фрагментов одного файла склеиваются, а не теряются', async () => {
+test('several chunks of one file are joined instead of being lost', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   const file = await writeSearchLog(layout.searchesDir, 'вопрос', [
@@ -180,26 +180,26 @@ test('несколько фрагментов одного файла склеи
   await rm(base, { recursive: true, force: true });
 });
 
-// ---------- разбор аргументов ----------
+// ---------- argument parsing ----------
 
-test('без аргументов — режим gui', () => {
+test('with no arguments the mode is gui', () => {
   expect(parseArgs([]).action).toBe('gui');
 });
 
-test('🔴 из нескольких флагов-действий работает ТОЛЬКО ПЕРВЫЙ', () => {
+test('🔴 of several action flags ONLY THE FIRST one works', () => {
   expect(parseArgs(['--index', '--search', 'x']).action).toBe('index');
   expect(parseArgs(['--search', 'x', '--index']).action).toBe('search');
   expect(parseArgs(['--open', '--gui']).action).toBe('open');
 });
 
-test('промпт собирается из слов после --search', () => {
+test('the prompt is assembled from the words after --search', () => {
   expect(parseArgs(['--search', 'какая', 'франшиза']).prompt).toBe('какая франшиза');
   expect(parseArgs(['--search', 'в кавычках целиком']).prompt).toBe('в кавычках целиком');
 });
 
-test('🔴 модификаторы НЕ считаются действием', () => {
-  // иначе `--search "..." --json` не смог бы отдать машиночитаемый вывод,
-  // а это основной сценарий в пайплайне
+test('🔴 modifiers do NOT count as an action', () => {
+  // otherwise `--search "..." --json` could not produce machine-readable
+  // output, and that is the main pipeline scenario
   const p = parseArgs(['--search', 'вопрос', '--json', '--k', '3']);
   expect(p.action).toBe('search');
   expect(p.prompt).toBe('вопрос');
@@ -207,45 +207,45 @@ test('🔴 модификаторы НЕ считаются действием',
   expect(p.flags.k).toBe('3');
 });
 
-test('промпт без флага тоже работает', () => {
+test('a prompt with no flag works too', () => {
   const p = parseArgs(['просто', 'вопрос']);
   expect(p.action).toBe('search');
   expect(p.prompt).toBe('просто вопрос');
 });
 
-test('--media и --no-expand разбираются как переключатели', () => {
+test('--media and --no-expand parse as switches', () => {
   const p = parseArgs(['--index', '--media', '--lang', 'rus+deu']);
   expect(p.flags.media).toBe(true);
   expect(p.flags.lang).toBe('rus+deu');
 });
 
-test('🔴 ОПЕЧАТКА во флаге отвергается, а не уходит в gui', () => {
-  // `--serch "вопрос"` раньше молча становился режимом gui и ждал ввода
-  // с клавиатуры — выглядело как зависание и подвесило сборку, а затем
-  // и всю песочницу. Неизвестный флаг обязан быть виден.
+test('🔴 A TYPO in a flag is rejected instead of falling through to gui', () => {
+  // `--serch "question"` used to silently become gui mode and wait for
+  // keyboard input — it looked like a hang, and it hung the build and
+  // then the whole sandbox. An unknown flag has to be visible.
   const p = parseArgs(['--serch', 'вопрос']);
   expect(p.unknown).toEqual(['--serch']);
 
-  // позитивный контроль: правильный флаг НЕ попадает в unknown
+  // positive control: a correct flag does NOT land in unknown
   expect(parseArgs(['--search', 'вопрос']).unknown).toEqual([]);
   expect(parseArgs(['--index', '--json']).unknown).toEqual([]);
   expect(parseArgs(['--index', '--lang', 'rus']).unknown).toEqual([]);
 });
 
-test('--add берёт РОВНО один аргумент', () => {
+test('--add takes EXACTLY one argument', () => {
   const p = parseArgs(['--add', '/tmp/док']);
   expect(p.action).toBe('add');
   expect(p.prompt).toBe('/tmp/док');
 
-  // Два пути подряд не склеиваются в один несуществующий, как это
-  // делает --search со словами промпта
+  // Two paths in a row are not glued into one that does not exist,
+  // the way --search does with the words of a prompt
   expect(parseArgs(['--add', '/tmp/a', '/tmp/b']).prompt).toBe('/tmp/a');
   expect(parseArgs(['--add', '/tmp/док', '--json']).flags.json).toBe(true);
 });
 
-// ---------- ссылки на внешние папки и файлы ----------
+// ---------- links to outside folders and files ----------
 
-test('🟢 --add создаёт ссылку, и обход ИДЁТ по ней', async () => {
+test('🟢 --add creates a link, and the walk FOLLOWS it', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   const outside = `${base}-внешняя`;
@@ -257,9 +257,9 @@ test('🟢 --add создаёт ссылку, и обход ИДЁТ по ней
   expect(link.isDir).toBe(true);
   expect(link.already).toBe(false);
 
-  // 🔴 Главное: без обхода по симлинкам ссылка была бы бесполезна —
-  // scanDocs не видел её содержимого вовсе (dirent у ссылки не является
-  // ни файлом, ни папкой).
+  // 🔴 The main point: without following symlinks the link would be
+  // useless — scanDocs did not see its content at all (a link's dirent
+  // is neither a file nor a directory).
   const found = (await scanDocs(layout.docsDir)).map((f) => f.rel);
   expect(found).toContain(`${link.name}/а.txt`);
   expect(found).toContain(`${link.name}/вложенная/б.txt`);
@@ -268,7 +268,7 @@ test('🟢 --add создаёт ссылку, и обход ИДЁТ по ней
   await rm(outside, { recursive: true, force: true });
 });
 
-test('ссылка на ОДИН файл тоже индексируется', async () => {
+test('a link to ONE file is indexed too', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   const outside = `${base}-внешняя`;
@@ -283,14 +283,14 @@ test('ссылка на ОДИН файл тоже индексируется', 
   const found = await scanDocs(layout.docsDir);
   const added = found.find((f) => f.rel === 'договор.txt');
   expect(added).toBeDefined();
-  // Размер приходит с настоящего файла, а не со ссылки
+  // The size comes from the real file, not from the link
   expect(added!.size).toBe(Buffer.byteLength('франшиза 300 евро'));
 
   await rm(base, { recursive: true, force: true });
   await rm(outside, { recursive: true, force: true });
 });
 
-test('повторное добавление того же пути безвредно', async () => {
+test('adding the same path again is harmless', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   const outside = `${base}-внешняя`;
@@ -303,38 +303,38 @@ test('повторное добавление того же пути безвр�
   await rm(outside, { recursive: true, force: true });
 });
 
-test('🔴 ЦИКЛ по ссылкам не вешает обход', async () => {
+test('🔴 a CYCLE of links does not hang the walk', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   const outside = `${base}-внешняя`;
   await mkdir(outside, { recursive: true });
   await writeFile(join(outside, 'а.txt'), 'текст', 'utf8');
-  // ссылка на саму себя внутри себя: видимые пути бесконечны
+  // a link to itself inside itself: the visible paths are endless
   await symlink(outside, join(outside, 'сама-на-себя'), 'junction');
 
   await addLink(layout.docsDir, outside);
   const found = await scanDocs(layout.docsDir);
-  // Файл виден один раз, а не бесконечно вглубь
+  // The file is seen once, not infinitely deep
   expect(found.filter((f) => f.rel.endsWith('а.txt')).length).toBe(1);
 
   await rm(base, { recursive: true, force: true });
   await rm(outside, { recursive: true, force: true });
 });
 
-test('🔴 цель ВНУТРИ папки документов отвергается', async () => {
+test('🔴 a target INSIDE the documents folder is rejected', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   const inside = join(layout.docsDir, 'своя');
   await mkdir(inside, { recursive: true });
 
-  // Иначе документ попал бы в индекс дважды, под двумя путями
-  expect(addLink(layout.docsDir, inside)).rejects.toThrow(/внутри папки документов/);
-  expect(addLink(layout.docsDir, layout.docsDir)).rejects.toThrow(/внутри папки документов/);
+  // Otherwise the document would enter the index twice, under two paths
+  expect(addLink(layout.docsDir, inside)).rejects.toThrow(/inside the documents folder/);
+  expect(addLink(layout.docsDir, layout.docsDir)).rejects.toThrow(/inside the documents folder/);
 
   await rm(base, { recursive: true, force: true });
 });
 
-test('занятое имя и несуществующий путь сообщают причину', async () => {
+test('a taken name and a missing path state the reason', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   const outside = `${base}-внешняя`;
@@ -342,15 +342,15 @@ test('занятое имя и несуществующий путь сообщ�
   await mkdir(join(layout.docsDir, 'одинаково'), { recursive: true });
 
   expect(addLink(layout.docsDir, join(outside, 'одинаково')))
-    .rejects.toThrow(/имя занято/);
+    .rejects.toThrow(/the name is taken/);
   expect(addLink(layout.docsDir, `${base}/такого-нет`))
-    .rejects.toThrow(/нет такого пути/);
+    .rejects.toThrow(/no such path/);
 
   await rm(base, { recursive: true, force: true });
   await rm(outside, { recursive: true, force: true });
 });
 
-test('🔴 расшифровки: внутрь папки по ссылке, рядом со ссылкой на файл', async () => {
+test('🔴 transcripts: inside the folder through a link, next to a file link', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   const outside = `${base}-внешняя`;
@@ -363,14 +363,14 @@ test('🔴 расшифровки: внутрь папки по ссылке, р
 
   const byRel = new Map((await scanDocs(layout.docsDir)).map((f) => [f.rel, f]));
 
-  // Индексатор пишет расшифровку по transcriptPath(file.abs) — повторяем
-  // ровно этот путь и смотрим, где файл оказался НА САМОМ ДЕЛЕ.
+  // The indexer writes the transcript to transcriptPath(file.abs) — we
+  // repeat exactly that path and look at where the file ACTUALLY landed.
   await writeFile(transcriptPath(byRel.get(`${dirLink.name}/скан.pdf`)!.abs), 'мд', 'utf8');
   await writeFile(transcriptPath(byRel.get(fileLink.name)!.abs), 'мд', 'utf8');
 
-  // папка: рядом с оригиналом, в настоящем каталоге пользователя
+  // folder: next to the original, in the user's real directory
   expect(await Bun.file(join(outside, 'архив', 'скан.pdf.md')).exists()).toBe(true);
-  // файл: рядом со ссылкой, чужой каталог не засоряется
+  // file: next to the link, somebody else's directory is not littered
   expect(await Bun.file(join(layout.docsDir, 'одиночный.pdf.md')).exists()).toBe(true);
   expect(await Bun.file(join(outside, 'одиночный.pdf.md')).exists()).toBe(false);
 
@@ -378,12 +378,12 @@ test('🔴 расшифровки: внутрь папки по ссылке, р
   await rm(outside, { recursive: true, force: true });
 });
 
-// ---------- подготовка окружения ----------
+// ---------- preparing the environment ----------
 
-test('🔴 неподготовленное дерево видно по меткам', async () => {
-  // Без этой проверки первая же команда падала сообщением
-  // «Cannot find module ...onnx from src/assets.ts» — про модуль, хотя
-  // причина в том, что не выполнен npm run setup.
+test('🔴 an unprepared tree is visible through the markers', async () => {
+  // Without this check the very first command failed with
+  // "Cannot find module ...onnx from src/assets.ts" — about a module,
+  // while the cause was that npm run setup had not been run.
   const empty = tmp();
   await mkdir(empty, { recursive: true });
   const missing = await missingAssets(empty);
@@ -393,13 +393,13 @@ test('🔴 неподготовленное дерево видно по мет�
   await rm(empty, { recursive: true, force: true });
 });
 
-// ---------- правила отбора в knowledgebase.json ----------
+// ---------- the filtering rules in knowledgebase.json ----------
 
-test('🔴 СТАРЫЙ плоский формат читается как filesProcessed', async () => {
+test('🔴 THE OLD flat format reads as filesProcessed', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
-  // Так файл выглядел до появления правил. Потеря его содержимого
-  // означала бы для существующих баз полную переиндексацию на ровном месте.
+  // This is what the file looked like before the rules appeared. Losing
+  // its content would mean a full reindex for existing bases out of nowhere.
   await writeFile(
     layout.registryFile,
     JSON.stringify({ 'договор.pdf': 'HASH1', 'полис.txt': 'HASH2' }),
@@ -412,7 +412,7 @@ test('🔴 СТАРЫЙ плоский формат читается как file
   await rm(base, { recursive: true, force: true });
 });
 
-test('мусор в полях правил подменяется значениями по умолчанию', async () => {
+test('junk in the rule fields is replaced by the defaults', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   await writeFile(layout.registryFile, JSON.stringify({
@@ -425,7 +425,7 @@ test('мусор в полях правил подменяется значен�
   await rm(base, { recursive: true, force: true });
 });
 
-test('отсев: регэксп по пути, предел размера, ноль = без предела', () => {
+test('filtering: regexp over the path, a size limit, zero = no limit', () => {
   const f = (rel: string, size: number) => ({ rel, abs: `/x/${rel}`, size, mtime: 0 });
   const files = [
     f('договор.txt', 1000),
@@ -440,46 +440,46 @@ test('отсев: регэксп по пути, предел размера, н�
   const noLimit = applyExclusions(files, { ...DEFAULT_KB, excludeFileMoreXMb: 0 });
   expect(noLimit.keep.length).toBe(3);
 
-  // негодный регэксп = правило не применяется, но о нём сообщают
+  // a bad regexp means the rule is not applied, but it is reported
   const broken = applyExclusions(files, { ...DEFAULT_KB, excludeFileRegex: '([' });
   expect(broken.problem).toMatch(/excludeFileRegex/);
   expect(broken.keep.map((x) => x.rel)).toContain('договор.txt');
 });
 
-test('🟢 --status видит ссылки и отличает оборванные', async () => {
+test('🟢 --status sees the links and tells the broken ones apart', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   const outside = `${base}-внешняя`;
   await mkdir(join(outside, 'живая'), { recursive: true });
   await addLink(layout.docsDir, join(outside, 'живая'));
-  // ссылка на то, чего нет: цель удалили после добавления
+  // a link to something that does not exist: the target was deleted after adding
   await symlink(`${outside}/пропавшая`, join(layout.docsDir, 'пропавшая'), 'junction');
 
   const links = await listLinks(layout.docsDir);
   expect(links.map((l) => l.name)).toEqual(['живая', 'пропавшая']);
   expect(links[0]!.target).toBe(join(outside, 'живая'));
   expect(links[0]!.broken).toBe(false);
-  // Оборванная ссылка молча выпадает из индексации — её надо видеть
+  // A broken link silently drops out of indexing — it has to be seen
   expect(links[1]!.broken).toBe(true);
 
-  // обычные файлы ссылками не считаются
-  expect(links.some((l) => l.name === 'ПРОЧТИ-МЕНЯ.md')).toBe(false);
+  // ordinary files do not count as links
+  expect(links.some((l) => l.name === 'README.md')).toBe(false);
 
   await rm(base, { recursive: true, force: true });
   await rm(outside, { recursive: true, force: true });
 });
 
-test('🔴 модели и рантайм показываются наравне с программами', async () => {
-  // Раньше их состояние жило только внутри ensureAssets и в отчёт не
-  // попадало: человек видел список программ и считал, что это всё.
+test('🔴 models and the runtime are shown alongside the programs', async () => {
+  // Their state used to live only inside ensureAssets and never reached
+  // the report: a person saw the list of programs and took it for all.
   const empty = tmp();
   await mkdir(empty, { recursive: true });
   const absent = await assetStatus(empty);
   expect(absent.map((a) => a.name)).toContain('multilingual-e5-small');
   expect(absent.map((a) => a.name)).toContain('florence-2-base');
-  expect(absent.every((a) => !a.ok && a.where === 'нет')).toBe(true);
+  expect(absent.every((a) => !a.ok && a.where === 'missing')).toBe(true);
 
-  // Один список на проверку и на показ: метки берутся оттуда же
+  // One list for the check and for the display: the markers come from there too
   const missing = await missingAssets(empty);
   expect(missing.length).toBe(absent.length);
 

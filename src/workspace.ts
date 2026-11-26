@@ -1,15 +1,15 @@
-// Раскладка на диске и реестр файлов.
+// On-disk layout and the file registry.
 //
-// Всё живёт в каталоге `ragana` РЯДОМ С ИСПОЛНЯЕМЫМ ФАЙЛОМ, а не в
-// домашней папке: инструмент переносится вместе со своими данными на
-// флешке, и копия бинаря = копия рабочего места. Создаётся при первом
-// запуске.
+// Everything lives in a `ragana` directory NEXT TO THE EXECUTABLE, not
+// in the home folder: the tool travels together with its data on a USB
+// stick, and a copy of the binary equals a copy of the workspace. It is
+// created on first run.
 //
 //   ragana/
-//     ragana-db.sqlite     база RAG (векторы, чанки)
-//     knowledgebase/       сюда пользователь кладёт документы
-//     knowledgebase.json   реестр: относительный путь -> хэш
-//     searches/            история поисков
+//     ragana-db.sqlite     the RAG database (vectors, chunks)
+//     knowledgebase/       where the user puts documents
+//     knowledgebase.json   registry: relative path -> hash
+//     searches/            search history
 
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
@@ -18,7 +18,7 @@ import {
 } from 'node:fs/promises';
 
 export interface Layout {
-  /** Корень `ragana/`. */
+  /** Root of `ragana/`. */
   root: string;
   dbFile: string;
   docsDir: string;
@@ -27,12 +27,12 @@ export interface Layout {
 }
 
 /**
- * Каталог, рядом с которым разворачивается раскладка.
+ * The directory the layout unfolds next to.
  *
- * В скомпилированном бинаре process.execPath указывает на сам бинарь —
- * это и нужно. В режиме разработки (bun run src/...) execPath указывает
- * на интерпретатор bun, что дало бы раскладку в /usr/local/bin, поэтому
- * там берётся рабочий каталог.
+ * In a compiled binary process.execPath points at the binary itself —
+ * which is what we want. In development (bun run src/...) execPath
+ * points at the bun interpreter, which would put the layout into
+ * /usr/local/bin, so there we take the working directory.
  */
 export function baseDir(): string {
   const override = process.env.RAGANA_HOME;
@@ -56,11 +56,11 @@ export function layoutOf(base = baseDir()): Layout {
 
 export interface EnsureResult {
   layout: Layout;
-  /** true, если каталога не было и он создан сейчас. */
+  /** true when the directory did not exist and has just been created. */
   created: boolean;
 }
 
-/** Создаёт раскладку, если её нет. Идемпотентно. */
+/** Creates the layout when it is absent. Idempotent. */
 export async function ensureWorkspace(base = baseDir()): Promise<EnsureResult> {
   const layout = layoutOf(base);
   const existed = await Bun.file(layout.registryFile).exists();
@@ -69,44 +69,44 @@ export async function ensureWorkspace(base = baseDir()): Promise<EnsureResult> {
   await mkdir(layout.searchesDir, { recursive: true });
 
   if (!existed) {
-    // Файл создаётся СРАЗУ С ПРАВИЛАМИ и значениями по умолчанию: пустой
-    // {} не подсказывал бы, что правила вообще существуют, и человек
-    // узнавал бы о них только из документации.
+    // The file is created WITH THE RULES and their defaults right away:
+    // an empty {} would not hint that any rules exist at all, and a
+    // person would learn about them only from the documentation.
     await saveKnowledgeBase(layout.registryFile, { ...DEFAULT_KB, filesProcessed: {} });
-    // Подсказка внутри самой папки: пользователь откроет её через --open
-    // и должен сразу понять, что делать.
+    // A hint inside the folder itself: the user opens it via --open and
+    // should immediately see what to do.
     await writeFile(
-      join(layout.docsDir, 'ПРОЧТИ-МЕНЯ.md'),
+      join(layout.docsDir, 'README.md'),
       [
-        '# Папка документов',
+        '# Documents folder',
         '',
-        'Кладите сюда файлы — вложенные папки поддерживаются.',
+        'Put files here — nested folders are supported.',
         '',
-        '| тип | что делает ragana |',
+        '| type | what ragana does |',
         '|---|---|',
-        '| текст, Markdown, CSV, HTML | читает как есть |',
-        '| PDF | берёт текстовый слой, для сканов включает OCR |',
-        '| изображения, сканы | распознаёт текст (66 языков) |',
-        '| аудио, видео | расшифровывает речь по флагу `--media` |',
+        '| text, Markdown, CSV, HTML | reads them as they are |',
+        '| PDF | takes the text layer, turns on OCR for scans |',
+        '| images, scans | recognises text (66 languages) |',
+        '| audio, video | transcribes speech with the `--media` flag |',
         '',
-        'Рядом с каждым не-текстовым файлом появится `.md` — это',
-        'расшифровка с номерами страниц или таймкодами. Её можно читать',
-        'и править; при изменении оригинала она пересоздаётся.',
+        'Next to every non-text file a `.md` will appear — that is the',
+        'transcript with page numbers or timecodes. You can read and edit',
+        'it; it is recreated when the original changes.',
         '',
-        'После добавления файлов запустите `ragana --index`.',
+        'After adding files run `ragana --index`.',
         '',
-        '## Что не индексировать',
+        '## What not to index',
         '',
-        'В `../knowledgebase.json` рядом с этой папкой:',
+        'In `../knowledgebase.json`, next to this folder:',
         '',
-        '| поле | смысл |',
+        '| field | meaning |',
         '|---|---|',
-        '| `excludeFileRegex` | регэксп по пути; совпало — файл пропускается |',
-        '| `excludeFileMoreXMb` | предел размера в МБ, `0` — без предела |',
+        '| `excludeFileRegex` | regexp over the path; a match skips the file |',
+        '| `excludeFileMoreXMb` | size limit in MB, `0` means no limit |',
         '',
-        'Пример: `"\\\\.(css\\|min\\\\.js)$"` — не трогать стили и сборки.',
-        'Правило действует и задним числом: уже проиндексированное,',
-        'подпавшее под него, уйдёт из базы при следующем `--index`.',
+        'Example: `"\\\\.(css\\|min\\\\.js)$"` — leave styles and bundles alone.',
+        'The rule also applies retroactively: anything already indexed that',
+        'matches it leaves the database on the next `--index`.',
       ].join('\n'),
       'utf8',
     );
@@ -115,52 +115,52 @@ export async function ensureWorkspace(base = baseDir()): Promise<EnsureResult> {
   return { layout, created: !existed };
 }
 
-// ---------- knowledgebase.json: правила отбора + реестр ----------
+// ---------- knowledgebase.json: filtering rules + registry ----------
 
-/** Относительный путь -> хэш содержимого. */
+/** Relative path -> content hash. */
 export type Registry = Record<string, string>;
 
 /**
- * Содержимое knowledgebase.json.
+ * Contents of knowledgebase.json.
  *
- * Правила отбора лежат РЯДОМ С РЕЕСТРОМ, а не во флагах запуска: они
- * относятся к базе знаний, а не к конкретному вызову, и должны
- * действовать одинаково из CLI, TUI и MCP. Файл правится руками — он для
- * этого и в JSON.
+ * The filtering rules live NEXT TO THE REGISTRY rather than in run
+ * flags: they belong to the knowledge base, not to a particular call,
+ * and must apply the same way from the CLI, the TUI and MCP. The file
+ * is edited by hand — that is exactly why it is JSON.
  */
 export interface KnowledgeBase {
   /**
-   * Регулярное выражение по относительному пути: совпало — файл не
-   * индексируется. Пустая строка = не исключать ничего.
-   * Например: "\\.(css|min\\.js)$|^черновики/"
+   * Regular expression over the relative path: a match means the file
+   * is not indexed. An empty string excludes nothing.
+   * For example: "\\.(css|min\\.js)$|^drafts/"
    */
   excludeFileRegex: string;
-  /** Файлы крупнее указанного числа мегабайт пропускаются. 0 = без предела. */
+  /** Files larger than this many megabytes are skipped. 0 = no limit. */
   excludeFileMoreXMb: number;
-  /** Что уже обработано: относительный путь -> хэш. */
+  /** What has already been processed: relative path -> hash. */
   filesProcessed: Registry;
 }
 
 export const DEFAULT_KB: Readonly<KnowledgeBase> = {
   excludeFileRegex: '',
-  // 1.5 МБ: текстовый файл такого размера — уже не документ, а выгрузка.
-  // Ориентир из настоящего архива: styles.txt на 3.7 МБ давал 4292
-  // фрагмента и около сорока минут эмбеддинга, при том что искать в
-  // минифицированном CSS нечего. Предел виден и правится в самом файле,
-  // а не зашит в код.
+  // 1.5 MB: a text file that size is no longer a document but a dump.
+  // The reference point comes from a real archive: a 3.7 MB styles.txt
+  // produced 4292 chunks and about forty minutes of embedding, while
+  // there is nothing to search for in minified CSS. The limit is
+  // visible and editable in the file itself, not baked into the code.
   excludeFileMoreXMb: 1.5,
   filesProcessed: {},
 };
 
 /**
- * Чтение knowledgebase.json с приведением к текущей форме.
+ * Reading knowledgebase.json, normalised to the current shape.
  *
- * СТАРЫЙ ПЛОСКИЙ ФОРМАТ `{ "путь": "хэш" }` читается как filesProcessed:
- * у файла уже есть пользователи, и потеря реестра означала бы для них
- * полную переиндексацию на ровном месте.
+ * THE OLD FLAT FORMAT `{ "path": "hash" }` is read as filesProcessed:
+ * the file already has users, and losing the registry would mean a full
+ * reindex for them out of nowhere.
  *
- * Повреждённый файл даёт значения по умолчанию, а не падение: полная
- * переиндексация медленна, но корректна.
+ * A corrupted file yields the defaults rather than a crash: a full
+ * reindex is slow but correct.
  */
 export async function loadKnowledgeBase(file: string): Promise<KnowledgeBase> {
   let data: unknown;
@@ -175,8 +175,8 @@ export async function loadKnowledgeBase(file: string): Promise<KnowledgeBase> {
   const obj = data as Record<string, unknown>;
 
   const processed = obj.filesProcessed === undefined
-    // Старый формат: весь объект — это реестр. Берём только строковые
-    // значения, чтобы мусор не попал в сравнение хэшей.
+    // Old format: the whole object is the registry. We take only string
+    // values so that junk does not end up in hash comparisons.
     ? Object.fromEntries(
       Object.entries(obj).filter(([, v]) => typeof v === 'string'),
     ) as Registry
@@ -195,8 +195,8 @@ export async function loadKnowledgeBase(file: string): Promise<KnowledgeBase> {
 }
 
 export async function saveKnowledgeBase(file: string, kb: KnowledgeBase): Promise<void> {
-  // Реестр сортируется ключами: файл правят руками и смотрят в git,
-  // а переставленные строки сделали бы diff нечитаемым.
+  // The registry is sorted by key: the file is edited by hand and read
+  // in git, and reshuffled lines would make the diff unreadable.
   const sorted: Registry = {};
   for (const k of Object.keys(kb.filesProcessed).sort()) {
     sorted[k] = kb.filesProcessed[k]!;
@@ -209,7 +209,7 @@ export async function saveKnowledgeBase(file: string, kb: KnowledgeBase): Promis
   await writeFile(file, JSON.stringify(out, null, 2), 'utf8');
 }
 
-/** Хэш содержимого файла. */
+/** Hash of the file's contents. */
 export async function hashFile(path: string): Promise<string> {
   const hasher = new Bun.CryptoHasher('sha256');
   hasher.update(await Bun.file(path).arrayBuffer());
@@ -222,7 +222,7 @@ const SKIP_DIRS = new Set([
 ]);
 
 export interface ScannedFile {
-  /** Путь относительно knowledgebase, всегда через '/'. */
+  /** Path relative to knowledgebase, always with '/'. */
   rel: string;
   abs: string;
   size: number;
@@ -230,26 +230,28 @@ export interface ScannedFile {
 }
 
 /**
- * Обход папки документов.
+ * Walking the documents folder.
  *
- * Расшифровки (.md рядом с оригиналом) ИСКЛЮЧАЮТСЯ из обхода как
- * самостоятельные файлы: они производные, и включение их в реестр
- * означало бы, что правка оригинала порождает два «изменённых файла».
+ * Transcripts (.md next to the original) are EXCLUDED from the walk as
+ * standalone files: they are derived, and putting them into the
+ * registry would mean that editing an original produces two "changed
+ * files".
  *
- * ПО СИМЛИНКАМ ОБХОД ИДЁТ — на этом стоит `--add` (см. addLink). Поэтому
- * тип записи спрашивается у stat, а НЕ у dirent: для ссылки dirent даёт
- * `isSymbolicLink()`, то есть и `isDirectory()`, и `isFile()` ложны, и
- * прежний код молча пропускал всё добавленное ссылкой.
+ * THE WALK FOLLOWS SYMLINKS — `--add` stands on that (see addLink).
+ * Hence the entry type is asked of stat and NOT of dirent: for a link
+ * dirent reports `isSymbolicLink()`, so both `isDirectory()` and
+ * `isFile()` are false, and the earlier code silently skipped
+ * everything that had been added as a link.
  */
 export async function scanDocs(docsDir: string): Promise<ScannedFile[]> {
   const out: ScannedFile[] = [];
-  /** Реальные пути уже обойдённых папок — защита от циклов. */
+  /** Real paths of folders already walked — protection against cycles. */
   const seen = new Set<string>();
 
   async function walk(dir: string): Promise<void> {
-    // 🔴 БЕЗ ЭТОЙ ПРОВЕРКИ ссылка на родительскую папку даёт бесконечную
-    // рекурсию. Сравниваются РЕАЛЬНЫЕ пути: видимые у цикла всегда
-    // разные, они и накручиваются.
+    // 🔴 WITHOUT THIS CHECK a link to a parent folder gives infinite
+    // recursion. REAL paths are compared: the visible ones in a cycle
+    // are always different, which is what keeps piling up.
     let real: string;
     try {
       real = await realpath(dir);
@@ -271,7 +273,7 @@ export async function scanDocs(docsDir: string): Promise<ScannedFile[]> {
 
       let st;
       try {
-        st = await stat(abs);   // идёт по ссылке; битая — исключение
+        st = await stat(abs);   // follows the link; a broken one throws
       } catch {
         continue;
       }
@@ -284,7 +286,7 @@ export async function scanDocs(docsDir: string): Promise<ScannedFile[]> {
       if (!st.isFile()) continue;
 
       const rel = relative(docsDir, abs).split(sep).join('/');
-      // *.<ext>.md — расшифровка, а не документ
+      // *.<ext>.md is a transcript, not a document
       if (/\.[^./]+\.md$/i.test(rel)) continue;
       if (st.size === 0) continue;
       out.push({ rel, abs, size: st.size, mtime: Math.floor(st.mtimeMs) });
@@ -295,35 +297,37 @@ export async function scanDocs(docsDir: string): Promise<ScannedFile[]> {
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
-// ---------- добавление ссылок ----------
+// ---------- adding links ----------
 
 export interface AddedLink {
-  /** Имя ссылки внутри knowledgebase. */
+  /** Name of the link inside knowledgebase. */
   name: string;
-  /** Путь самой ссылки. */
+  /** Path of the link itself. */
   dest: string;
-  /** Куда она ведёт (абсолютный путь). */
+  /** Where it points (absolute path). */
   target: string;
   isDir: boolean;
-  /** true, если такая же ссылка уже была: повтор безвреден. */
+  /** true when the same link was already there: a repeat is harmless. */
   already: boolean;
 }
 
 /**
- * Добавляет в папку документов симлинк на папку или файл снаружи.
+ * Adds a symlink to an outside folder or file into the documents folder.
  *
- * ПОЧЕМУ ССЫЛКА, А НЕ КОПИЯ: архив на десятки гигабайт копировать некуда,
- * а правка оригинала должна подхватываться переиндексацией — с копией
- * пришлось бы сверять два состояния и решать, какое главнее.
+ * WHY A LINK AND NOT A COPY: there is nowhere to copy an archive of
+ * tens of gigabytes, and an edit to the original has to be picked up by
+ * reindexing — with a copy you would have to compare two states and
+ * decide which one wins.
  *
- * КУДА ЛЯГУТ РАСШИФРОВКИ — следствие, а не отдельное решение: путь
- * расшифровки это путь документа плюс `.md` (см. transcriptPath), а он
- * строится от пути ВНУТРИ knowledgebase. Поэтому
- *   ссылка на папку  -> `knowledgebase/дир/a.pdf.md` ведёт сквозь ссылку
- *                       и ложится рядом с оригиналом, внутри той папки;
- *   ссылка на файл   -> `knowledgebase/a.pdf.md` остаётся в
- *                       knowledgebase рядом с самой ссылкой, чужая
- *                       папка не засоряется.
+ * WHERE THE TRANSCRIPTS LAND is a consequence, not a separate decision:
+ * the transcript path is the document path plus `.md` (see
+ * transcriptPath), and it is built from the path INSIDE knowledgebase.
+ * Therefore
+ *   link to a folder -> `knowledgebase/dir/a.pdf.md` goes through the
+ *                       link and lands next to the original, inside it;
+ *   link to a file   -> `knowledgebase/a.pdf.md` stays in knowledgebase
+ *                       next to the link itself, and somebody else's
+ *                       folder is not littered.
  */
 export async function addLink(docsDir: string, target: string): Promise<AddedLink> {
   const abs = resolve(target);
@@ -332,18 +336,19 @@ export async function addLink(docsDir: string, target: string): Promise<AddedLin
   try {
     st = await stat(abs);
   } catch {
-    throw new Error(`нет такого пути: ${abs}`);
+    throw new Error(`no such path: ${abs}`);
   }
   const isDir = st.isDirectory();
-  if (!isDir && !st.isFile()) throw new Error(`не файл и не папка: ${abs}`);
+  if (!isDir && !st.isFile()) throw new Error(`neither a file nor a folder: ${abs}`);
 
   const realTarget = await realpath(abs);
   const realDocs = await realpath(docsDir);
-  // 🔴 Цель ВНУТРИ папки документов (или она сама) — это цикл в обходе и
-  // дубликаты в индексе: один документ попал бы в него дважды, под двумя
-  // путями, и обе копии конкурировали бы в выдаче.
+  // 🔴 A target INSIDE the documents folder (or the folder itself) means
+  // a cycle in the walk and duplicates in the index: one document would
+  // get in twice, under two paths, and both copies would compete in the
+  // results.
   if (realTarget === realDocs || realTarget.startsWith(realDocs + sep)) {
-    throw new Error('цель уже внутри папки документов');
+    throw new Error('the target is already inside the documents folder');
   }
 
   const name = basename(abs);
@@ -353,35 +358,36 @@ export async function addLink(docsDir: string, target: string): Promise<AddedLin
   if (existingLink !== null) {
     const same = await realpath(dest).catch(() => null);
     if (same === realTarget) return { name, dest, target: abs, isDir, already: true };
-    throw new Error(`имя занято другой ссылкой: ${name} -> ${existingLink}`);
+    throw new Error(`the name is taken by another link: ${name} -> ${existingLink}`);
   }
-  // lstat, а не stat: битая ссылка существует, но stat по ней падает, и
-  // мы бы попытались создать ссылку поверх занятого имени.
+  // lstat rather than stat: a broken link exists, but stat on it throws,
+  // and we would then try to create a link over a taken name.
   if (await lstat(dest).then(() => true).catch(() => false)) {
-    throw new Error(`имя занято: ${name}`);
+    throw new Error(`the name is taken: ${name}`);
   }
 
-  // 'junction' на Windows вместо 'dir': не требует прав администратора.
-  // На остальных системах параметр игнорируется.
+  // 'junction' on Windows instead of 'dir': it needs no administrator
+  // rights. On other systems the parameter is ignored.
   await symlink(abs, dest, isDir ? 'junction' : 'file');
   return { name, dest, target: abs, isDir, already: false };
 }
 
 export interface DocLink {
-  /** Имя внутри knowledgebase. */
+  /** Name inside knowledgebase. */
   name: string;
-  /** Куда ведёт ссылка. */
+  /** Where the link points. */
   target: string;
-  /** Цели больше нет: папку переименовали или удалили. */
+  /** The target is gone: the folder was renamed or deleted. */
   broken: boolean;
 }
 
 /**
- * Ссылки, добавленные через --add.
+ * Links added through --add.
  *
- * Читаются С ДИСКА, а не из knowledgebase.json: записанный путь мог бы
- * разойтись с действительностью (ссылку удалили руками, цель
- * переименовали), а readlink врать не умеет. Заодно видно оборванные.
+ * They are read FROM DISK rather than from knowledgebase.json: a
+ * recorded path could drift from reality (the link deleted by hand, the
+ * target renamed), while readlink cannot lie. Broken ones become
+ * visible at the same time.
  */
 export async function listLinks(docsDir: string): Promise<DocLink[]> {
   let entries: string[];
@@ -394,8 +400,8 @@ export async function listLinks(docsDir: string): Promise<DocLink[]> {
   for (const name of entries) {
     const abs = join(docsDir, name);
     const target = await readlink(abs).catch(() => null);
-    if (target === null) continue;   // обычный файл или папка
-    // stat идёт по ссылке: исключение = цели нет
+    if (target === null) continue;   // an ordinary file or folder
+    // stat follows the link: an exception means the target is gone
     const broken = !(await stat(abs).then(() => true).catch(() => false));
     out.push({ name, target, broken });
   }
@@ -404,28 +410,28 @@ export async function listLinks(docsDir: string): Promise<DocLink[]> {
 
 export interface ExcludedFile {
   rel: string;
-  /** Человекочитаемая причина — попадает в предупреждения индексации. */
+  /** Human-readable reason — goes into the indexing warnings. */
   reason: string;
 }
 
 export interface ExclusionResult {
   keep: ScannedFile[];
   skipped: ExcludedFile[];
-  /** Негодное правило: регэксп пишет человек, и опечатка в нём не повод падать. */
+  /** A bad rule: the regexp is written by a human, and a typo in it is no reason to crash. */
   problem?: string;
 }
 
 /**
- * Отсев файлов по правилам из knowledgebase.json.
+ * Filtering files out by the rules from knowledgebase.json.
  *
- * ЗАЧЕМ РАЗМЕР: на настоящем архиве попался styles.txt в 3.7 МБ одной
- * строкой — 4292 фрагмента и около сорока минут эмбеддинга ради
- * минифицированного CSS, в котором искать нечего.
+ * WHY A SIZE LIMIT: a real archive contained a 3.7 MB styles.txt on a
+ * single line — 4292 chunks and about forty minutes of embedding for
+ * minified CSS in which there is nothing to search for.
  *
- * Отсеянные файлы просто не попадают в обход, поэтому ранее
- * проиндексированные выглядят как исчезнувшие — их фрагменты уходят из
- * базы сами, обычным путём удаления. То есть правило действует и задним
- * числом, а не только на новые файлы.
+ * Filtered-out files simply do not enter the walk, so previously
+ * indexed ones look as if they had vanished — their chunks leave the
+ * database by themselves, through the ordinary deletion path. That is,
+ * the rule applies retroactively, not only to new files.
  */
 export function applyExclusions(
   files: ScannedFile[], kb: KnowledgeBase,
@@ -436,9 +442,9 @@ export function applyExclusions(
     try {
       re = new RegExp(kb.excludeFileRegex);
     } catch (e) {
-      // Падать нельзя: из-за опечатки в одной строке файла человек
-      // лишился бы индексации целиком и без объяснения.
-      problem = `excludeFileRegex не является регулярным выражением `
+      // Crashing is not an option: a typo in one line of the file would
+      // deprive a person of indexing entirely, and without explanation.
+      problem = `excludeFileRegex is not a regular expression `
         + `(${JSON.stringify(kb.excludeFileRegex)}): ${(e as Error).message}`;
     }
   }
@@ -456,7 +462,7 @@ export function applyExclusions(
     if (f.size > limitBytes) {
       skipped.push({
         rel: f.rel,
-        reason: `${(f.size / 1048576).toFixed(1)} МБ > ${kb.excludeFileMoreXMb} МБ`,
+        reason: `${(f.size / 1048576).toFixed(1)} MB > ${kb.excludeFileMoreXMb} MB`,
       });
       continue;
     }
@@ -473,11 +479,12 @@ export interface RegistryDiff {
 }
 
 /**
- * Что переиндексировать.
+ * What to reindex.
  *
- * Правило из требований: файл переиндексируется, если ключа нет в
- * реестре (новый) ЛИБО хэш изменился (правлен). Ключи, исчезнувшие с
- * диска, означают удалённые файлы — их чанки надо убрать из базы.
+ * The rule from the requirements: a file is reindexed when the key is
+ * absent from the registry (new) OR the hash changed (edited). Keys
+ * that disappeared from disk mean deleted files — their chunks have to
+ * be removed from the database.
  */
 export function diffRegistry(
   current: Map<string, string>, registry: Registry,
@@ -504,19 +511,20 @@ export function hasWork(d: RegistryDiff): boolean {
 }
 
 export function describeDiff(d: RegistryDiff): string {
-  if (!hasWork(d)) return `всё актуально: ${d.same.length} файлов`;
+  if (!hasWork(d)) return `everything is up to date: ${d.same.length} files`;
   const parts: string[] = [];
-  if (d.added.length) parts.push(`новых ${d.added.length}`);
-  if (d.changed.length) parts.push(`изменённых ${d.changed.length}`);
-  if (d.removed.length) parts.push(`удалённых ${d.removed.length}`);
-  return `${parts.join(', ')} (без изменений ${d.same.length})`;
+  if (d.added.length) parts.push(`new ${d.added.length}`);
+  if (d.changed.length) parts.push(`changed ${d.changed.length}`);
+  if (d.removed.length) parts.push(`removed ${d.removed.length}`);
+  return `${parts.join(', ')} (unchanged ${d.same.length})`;
 }
 
-// ---------- история поисков ----------
+// ---------- search history ----------
 
 /**
- * Имя файла истории: <yyyy-mm-dd---hh-mm-ss---ms>.json
- * Формат из требований; сортируется лексикографически = хронологически.
+ * History file name: <yyyy-mm-dd---hh-mm-ss---ms>.json
+ * The format comes from the requirements; it sorts lexicographically,
+ * which equals chronologically.
  */
 export function searchFileName(now = new Date()): string {
   const p = (n: number, w = 2) => String(n).padStart(w, '0');
@@ -528,8 +536,8 @@ export function searchFileName(now = new Date()): string {
 }
 
 /**
- * Запись истории поиска.
- * Структура из требований: { "<промпт>": { "<путь>": "<результат>" } }
+ * Writing the search history.
+ * Structure from the requirements: { "<prompt>": { "<path>": "<result>" } }
  */
 export async function writeSearchLog(
   searchesDir: string,
@@ -539,8 +547,8 @@ export async function writeSearchLog(
 ): Promise<string> {
   const byPath: Record<string, string> = {};
   for (const r of results) {
-    // Один файл может дать несколько фрагментов — склеиваем, сохраняя
-    // порядок ранжирования, иначе часть результатов потерялась бы.
+    // One file can yield several chunks — we join them, preserving the
+    // ranking order, otherwise part of the results would be lost.
     byPath[r.path] = byPath[r.path] ? `${byPath[r.path]}\n\n---\n\n${r.text}` : r.text;
   }
   const file = join(searchesDir, searchFileName(now));

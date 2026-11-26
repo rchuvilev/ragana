@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
-// Сборка одной десктопной цели: bun scripts/build-desktop.ts <цель>
+// Building one desktop target: bun scripts/build-desktop.ts <target>
 //
-// Отдельный скрипт на все четыре платформы, а не четыре копии: разница
-// между ними исчерпывается полем bunTarget и сопутствующими файлами
-// (иконка, .desktop, .app). Дублировать ради этого 4 файла — значит
-// чинить потом ошибку в четырёх местах.
+// One script for all four platforms rather than four copies: the
+// difference between them comes down to the bunTarget field and the
+// accompanying files (icon, .desktop, .app). Duplicating 4 files for
+// that means fixing a bug in four places later.
 
 import { chmod, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -16,21 +16,22 @@ const id = process.argv[2];
 const target = id ? TARGETS[id] : undefined;
 
 if (!target) {
-  console.error(C.r(`укажите цель: ${Object.keys(TARGETS).join(' | ')}`));
+  console.error(C.r(`give a target: ${Object.keys(TARGETS).join(' | ')}`));
   process.exit(2);
 }
 
 const ver = await version();
 await ensureVendor();
 
-say(`сборка ${target.id} -> ${target.dist}`);
+say(`building ${target.id} -> ${target.dist}`);
 const dist = await freshDist(target.dist);
 
-// 🔴 --windows-icon РАБОТАЕТ ТОЛЬКО ПРИ СБОРКЕ НА WINDOWS:
+// 🔴 --windows-icon WORKS ONLY WHEN BUILDING ON WINDOWS:
 // 'error: Using --windows-icon is only available when compiling on Windows'.
-// Проверено попыткой кросс-сборки отсюда. Поэтому при сборке не на
-// Windows иконка не вшивается, а в папку кладётся .ico и готовая
-// команда rcedit — молча выдавать бинарь без иконки нельзя.
+// Verified by attempting a cross build from here. So when building
+// outside Windows the icon is not embedded, and the folder receives the
+// .ico plus a ready rcedit command — silently shipping a binary with no
+// icon is not acceptable.
 const onWindows = process.platform === 'win32';
 const extra: string[] = [];
 if (target.id === 'win' && onWindows) {
@@ -39,7 +40,7 @@ if (target.id === 'win' && onWindows) {
     '--windows-title=ragana',
     '--windows-publisher=hexstack',
     `--windows-version=${ver}.0`,
-    '--windows-description=Локальный RAG по вашим документам',
+    '--windows-description=Local RAG over your documents',
   );
 }
 
@@ -47,28 +48,28 @@ const built = await compile(target, dist, extra);
 if (!target.binary.endsWith('.exe')) await chmod(built.path, 0o755);
 console.log(`  ${target.binary}  ${mb(built.bytes)}`);
 
-// --- сопутствующие файлы под платформу ---
+// --- the platform's accompanying files ---
 
 if (target.id === 'win') {
   await copy(join(ROOT, 'assets', 'ragana.ico'), join(dist, 'ragana.ico'));
   if (!onWindows) {
-    console.log(C.y('  иконка НЕ вшита: --windows-icon доступен только на Windows'));
+    console.log(C.y('  the icon is NOT embedded: --windows-icon is available only on Windows'));
     await Bun.write(join(dist, 'set-icon.cmd'), [
       '@echo off',
-      'REM Вшивает иконку в уже собранный .exe.',
-      'REM Нужно, потому что bun умеет это только при сборке НА Windows.',
+      'REM Embeds the icon into an already built .exe.',
+      'REM Needed because bun can only do it when building ON Windows.',
       `npx rcedit ragana.exe --set-icon ragana.ico ^`,
       `  --set-version-string ProductName ragana ^`,
       `  --set-version-string CompanyName hexstack ^`,
       `  --set-file-version ${ver}.0`,
       '',
     ].join('\r\n'));
-    console.log(C.dim('  добавлен set-icon.cmd — запустить на Windows'));
+    console.log(C.dim('  set-icon.cmd added — run it on Windows'));
   }
 }
 
 if (target.id.startsWith('mac')) {
-  // У Mach-O нет секции ресурсов, иконку несёт бандл .app
+  // Mach-O has no resource section, the .app bundle carries the icon
   const app = join(dist, 'ragana.app');
   const proc = Bun.spawn(
     ['sh', join(ROOT, 'tools', 'make-app.sh'), built.path, app],
@@ -78,25 +79,25 @@ if (target.id.startsWith('mac')) {
 }
 
 if (target.id === 'linux') {
-  // У ELF тоже нет места под иконку — её несёт ярлык .desktop
+  // ELF has no place for an icon either — the .desktop shortcut carries it
   await Bun.write(join(dist, 'ragana.desktop'), [
     '[Desktop Entry]',
     'Type=Application',
     'Version=1.0',
     'Name=ragana',
-    'GenericName=Локальный поиск по документам',
-    'Comment=RAG по вашим файлам: цитаты со страницей и таймкодом',
+    'GenericName=Local document search',
+    'Comment=RAG over your files: citations with a page number and a timecode',
     'Exec=ragana --gui',
     'Icon=ragana',
     'Terminal=true',
     'Categories=Utility;Office;',
-    'Keywords=rag;search;документы;поиск;',
+    'Keywords=rag;search;documents;',
     '',
   ].join('\n'));
   await copy(join(ROOT, 'assets', 'ragana.png'), join(dist, 'ragana.png'));
   await Bun.write(join(dist, 'install.sh'), [
     '#!/bin/sh',
-    '# Устанавливает ragana в пользовательские каталоги.',
+    '# Installs ragana into the user directories.',
     'set -e',
     'mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"',
     'mkdir -p "$HOME/.local/share/icons/hicolor/256x256/apps"',
@@ -105,26 +106,27 @@ if (target.id === 'linux') {
     'install -m 644 ragana.desktop "$HOME/.local/share/applications/ragana.desktop"',
     'command -v update-desktop-database >/dev/null && \\',
     '  update-desktop-database "$HOME/.local/share/applications" || true',
-    'echo "установлено: ~/.local/bin/ragana"',
+    'echo "installed: ~/.local/bin/ragana"',
     '',
   ].join('\n'));
   await chmod(join(dist, 'install.sh'), 0o755);
 }
 
-// Системные зависимости указываются в каждой папке: без tesseract и
-// ffmpeg часть форматов не обработается, и узнать об этом лучше заранее.
-await Bun.write(join(dist, 'ТРЕБОВАНИЯ.md'), [
-  '# Системные зависимости',
+// The system dependencies are stated in every folder: without
+// tesseract and ffmpeg some formats will not be processed, and it is
+// better to learn that in advance.
+await Bun.write(join(dist, 'REQUIREMENTS.md'), [
+  '# System dependencies',
   '',
-  'Модель, рантайм и Florence-2 **внутри бинаря** — скачивать нечего.',
-  'Но для части форматов нужны системные утилиты:',
+  'The model, the runtime and Florence-2 are **inside the binary** — there is',
+  'nothing to download. But some formats need system utilities:',
   '',
-  '| утилита | для чего | без неё |',
+  '| utility | what for | without it |',
   '|---|---|---|',
-  '| `tesseract` + языки | текст на картинках и сканах | картинки не индексируются |',
-  '| `pdftotext`, `pdftoppm` | PDF | PDF не индексируется |',
-  '| `ffmpeg` | аудио и видео | медиа не расшифровывается |',
-  '| `magick` | подготовка изображений для Florence-2 | нет описаний картинок |',
+  '| `tesseract` + languages | text in images and scans | images are not indexed |',
+  '| `pdftotext`, `pdftoppm` | PDF | PDFs are not indexed |',
+  '| `ffmpeg` | audio and video | media is not transcribed |',
+  '| `magick` | image preparation for Florence-2 | no image descriptions |',
   '',
   '```sh',
   '# Debian/Ubuntu',
@@ -135,8 +137,8 @@ await Bun.write(join(dist, 'ТРЕБОВАНИЯ.md'), [
   'scoop install tesseract poppler ffmpeg imagemagick',
   '```',
   '',
-  'Текстовые файлы (txt, md, csv, html) работают без каких-либо утилит.',
+  'Text files (txt, md, csv, html) work without any utilities at all.',
   '',
 ].join('\n'));
 
-console.log(C.g(`\nготово: ${target.dist}/`));
+console.log(C.g(`\ndone: ${target.dist}/`));

@@ -1,9 +1,9 @@
-// RAG-поиск поверх базы.
+// RAG search over the database.
 //
-// Главное назначение — отдавать контекст в пайплайн к любой модели,
-// поэтому результат обязан быть машиночитаемым и содержать координаты:
-// модель, получившая цитату без указания страницы, не сможет на неё
-// сослаться, и пользователь не сможет проверить.
+// Its main purpose is to feed context into a pipeline for any model, so
+// the result has to be machine-readable and carry coordinates: a model
+// that receives a citation without a page cannot refer to it, and the
+// user cannot verify it.
 
 import { VectorStore } from '../core/vector.mjs';
 import { BM25, stem } from '../core/lexical.mjs';
@@ -24,21 +24,22 @@ export interface SearchOptions {
   merge?: boolean;
   mode?: SearchMode;
   /**
-   * Нижний порог косинусного сходства. Ниже — считаем, что не нашли.
+   * Lower bound on cosine similarity. Below it we consider nothing found.
    *
-   * 🔴 БЕЗ ЭТОГО ПОРОГА векторный поиск ВСЕГДА что-то возвращает:
-   * «ближайший» существует даже для бессмыслицы. E2E поймал это на
-   * запросе «квазимодокракозябра» — три цитаты и код возврата 0, то
-   * есть пайплайн считал поиск успешным и скармливал модели мусор.
+   * 🔴 WITHOUT THIS THRESHOLD vector search ALWAYS returns something:
+   * a "nearest" item exists even for nonsense. The e2e caught it with
+   * the query "квазимодокракозябра" — three citations and exit code 0,
+   * i.e. the pipeline considered the search successful and fed the
+   * model garbage.
    */
   minScore?: number;
 }
 
 export interface SearchResult {
   prompt: string;
-  /** Итоговый запрос (первый из подзапросов — для совместимости). */
+  /** The final query (the first sub-query — kept for compatibility). */
   query: string;
-  /** Все подзапросы: составной вопрос разбивается на части. */
+  /** All sub-queries: a compound question is split into parts. */
   queries: string[];
   added: string[];
   citations: Citation[];
@@ -47,24 +48,24 @@ export interface SearchResult {
 }
 
 /**
- * Поисковый индекс, собранный из базы.
+ * The search index, assembled from the database.
  *
- * Строится в памяти при каждом запуске: 5000 фрагментов — это 7.7 МБ
- * векторов, и их загрузка дешевле, чем поддержание согласованного
- * индекса на диске. Проверено замером: поиск перебором по 50 000
- * фрагментов занимает 47 мс против 205 мс на эмбеддинг одного запроса.
+ * It is built in memory on every run: 5000 chunks are 7.7 MB of
+ * vectors, and loading them is cheaper than keeping a consistent index
+ * on disk. Verified by measurement: a brute-force search over 50,000
+ * chunks takes 47 ms against 205 ms to embed a single query.
  */
 export class Searcher {
   private vectors: VectorStore;
   private bm25: BM25;
   private byId = new Map<string, Chunk>();
 
-  /** Корень документов — нужен, чтобы восстановить текст склеенных цитат. */
+  /** The documents root — needed to restore the text of merged citations. */
   private docsDir: string | null = null;
-  /** Словарь из корпуса; null, если ещё не построен. */
+  /** The corpus vocabulary; null when it has not been built yet. */
   private cooc: Cooccurrence | null = null;
 
-  /** Подключает словарь совместной встречаемости. */
+  /** Attaches the co-occurrence vocabulary. */
   setCooccurrence(c: Cooccurrence): void {
     this.cooc = c;
   }
@@ -96,30 +97,33 @@ export class Searcher {
   async search(prompt: string, opts: SearchOptions = {}): Promise<SearchResult> {
     const {
       k = 5, pool = 20, expand = true, merge = true, mode = 'hybrid',
-      // 🔴 ПОРОГ ПОДОБРАН ЗАМЕРОМ, а не на глаз. E5 выдаёт ВЫСОКИЕ
-      // сходства даже для бессмыслицы — это свойство модели, а не
-      // ошибка. Замер на 5 осмысленных и 5 бессмысленных запросах:
-      //   осмысленные  0.825 … 0.885  (минимум 0.825)
-      //   бессмыслица  0.769 … 0.796  (максимум 0.796)
-      // Разрыв всего 0.028, середина — 0.811.
+      // 🔴 THE THRESHOLD WAS CHOSEN BY MEASUREMENT, not by eye. E5
+      // reports HIGH similarities even for nonsense — that is a
+      // property of the model, not a bug. Measured on 5 meaningful and
+      // 5 nonsense queries:
+      //   meaningful  0.825 … 0.885  (minimum 0.825)
+      //   nonsense    0.769 … 0.796  (maximum 0.796)
+      // The gap is only 0.028, its middle is 0.811.
       //
-      // ⚠️ Разрыв УЗКИЙ, и на другом корпусе границы сместятся. Поэтому
-      // порог вынесен в параметр: --min-score позволяет его подвинуть,
-      // не пересобирая. Жёсткая константа здесь была бы ловушкой.
+      // ⚠️ The gap is NARROW, and on another corpus the boundaries will
+      // move. That is why the threshold is a parameter: --min-score
+      // lets you shift it without rebuilding. A hard constant here
+      // would be a trap.
       minScore = 0.811,
     } = opts;
     const t0 = Date.now();
 
-    // 🔴 СОСТАВНОЙ ВОПРОС РАЗБИВАЕТСЯ НА ЧАСТИ.
-    // «Какая франшиза и когда платить» — два разных вопроса, и единый
-    // эмбеддинг такого запроса оказывается ПОСЕРЕДИНЕ между темами, не
-    // попадая ни в одну. Каждая часть ищется отдельно, а результаты
-    // сливаются одним RRF — пользователь получает единый список.
+    // 🔴 A COMPOUND QUESTION IS SPLIT INTO PARTS.
+    // "What is the deductible and when do I pay" is two different
+    // questions, and a single embedding of such a query lands IN
+    // BETWEEN the topics, hitting neither. Each part is searched
+    // separately and the results are fused by one RRF — the user gets
+    // a single list.
     const parts = splitQuestions(prompt);
 
     const queries: string[] = [];
     const added: string[] = [];
-    /** Списки попаданий от всех подзапросов — вход для общего слияния. */
+    /** Hit lists from every sub-query — the input for the shared fusion. */
     const lists: Array<Array<{ index: number; id: string; score: number }>> = [];
 
     for (const part of parts) {
@@ -127,10 +131,11 @@ export class Searcher {
         ? expandQuery(part, stem)
         : { query: part, added: [] as string[] };
 
-      // Словарь из корпуса дополняет эвристику: правила знают только свой
-      // домен (страховка, кадры), а словарь — тот, что у пользователя.
-      // Порядок важен: сначала правила, потом корпус — правила точнее,
-      // когда срабатывают, но срабатывают лишь в половине случаев.
+      // The corpus vocabulary complements the heuristic: the rules
+      // know only their own domain (insurance, HR), while the
+      // vocabulary knows the user's. Order matters: rules first, corpus
+      // second — the rules are more precise when they fire, but they
+      // fire only half the time.
       let query = exp.query;
       const partAdded = [...exp.added];
       if (expand && this.cooc) {
@@ -151,25 +156,27 @@ export class Searcher {
       if (mode !== 'lexical' && this.vectors.size > 0) {
         const [qv] = await this.embedder.embed([asQuery(query)]);
         if (qv) {
-          // Отсекаем по АБСОЛЮТНОМУ сходству до слияния: RRF работает с
-          // рангами и после него разницу между 0.87 и 0.69 уже не видно.
+          // We cut by ABSOLUTE similarity before fusion: RRF works on
+          // ranks, and after it the difference between 0.87 and 0.69 is
+          // no longer visible.
           lists.push(this.vectors.search(qv, pool)
             .filter((h) => h.score >= minScore));
         }
       }
     }
 
-    // Единый RRF по всем спискам сразу: фрагмент, найденный несколькими
-    // подзапросами, поднимается — и это правильно, он отвечает на
-    // большую часть исходного вопроса.
+    // One RRF over all lists at once: a chunk found by several
+    // sub-queries rises — and rightly so, it answers a larger part of
+    // the original question.
     const fused = rrf(lists, { limit: Math.max(k * 3, pool) });
     const lost = dropped(fused, this.byId);
     let cites = link(fused, this.byId, { limit: merge ? k * 2 : k });
 
     if (merge) {
-      // mergeAdjacent ОБНУЛЯЕТ text: склеенный фрагмент описан только
-      // интервалом [start, end), а текст восстанавливается из исходника.
-      // Без этого шага первая цитата приходила ПУСТОЙ (видно в --json).
+      // mergeAdjacent CLEARS text: a merged chunk is described only by
+      // the interval [start, end), and the text is restored from the
+      // source. Without this step the first citation came back EMPTY
+      // (visible in --json).
       const merged = mergeAdjacent(cites).slice(0, k);
       cites = await this.rehydrate(merged);
     }
@@ -186,11 +193,12 @@ export class Searcher {
   }
 
   /**
-   * Возвращает текст склеенным цитатам.
+   * Gives merged citations their text back.
    *
-   * Источник — MD-расшифровка (или сам файл, если он текстовый): именно
-   * в её системе координат записаны start/end. Если файл недоступен,
-   * собираем текст из уцелевших фрагментов, чтобы цитата не пропала.
+   * The source is the MD transcript (or the file itself when it is
+   * text): start/end are recorded in its coordinate system. When the
+   * file is unavailable we assemble the text from the surviving chunks
+   * so the citation is not lost.
    */
   private async rehydrate(cites: Citation[]): Promise<Citation[]> {
     const cache = new Map<string, string | null>();
@@ -203,7 +211,7 @@ export class Searcher {
           try {
             text = await readFile(join(this.docsDir, candidate), 'utf8');
             break;
-          } catch { /* пробуем следующий */ }
+          } catch { /* try the next one */ }
         }
       }
       cache.set(rel, text);
@@ -228,7 +236,7 @@ export class Searcher {
     return out;
   }
 
-  /** Запасной путь: склеить текст из фрагментов, попавших в интервал. */
+  /** Fallback: glue the text from the chunks that fall inside the interval. */
   private fromChunks(c: Citation): string {
     const parts: string[] = [];
     for (const chunk of this.byId.values()) {
@@ -241,10 +249,10 @@ export class Searcher {
   }
 }
 
-/** Человекочитаемая подпись источника с координатой. */
+/** Human-readable source label with its coordinate. */
 export function sourceOf(chunk: Chunk): string {
   const name = chunk.path;
   if (chunk.label) return `${name} (${chunk.label})`;
-  if (chunk.page !== undefined) return `${name} (с. ${chunk.page})`;
+  if (chunk.page !== undefined) return `${name} (p. ${chunk.page})`;
   return name;
 }

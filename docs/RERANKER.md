@@ -1,20 +1,21 @@
-# Реранкер: замерен и отклонён
+# The reranker: measured and rejected
 
-Решение принято по цифрам, а не по соображению «так принято в RAG».
+The decision was made from numbers, not from "this is how RAG is usually
+done".
 
-## Что замерено
+## What was measured
 
-`Xenova/bge-reranker-base`, квантованный int8, на Snapdragon 732G
-(Redmi Note 10 Pro) — то же железо, на котором мерился весь остальной
-пайплайн.
+`Xenova/bge-reranker-base`, int8 quantized, on a Snapdragon 732G (Redmi
+Note 10 Pro) — the same hardware the rest of the pipeline was measured
+on.
 
 | | |
 |---|---|
-| размер модели | **266 МБ** |
-| загрузка | 8.3 с |
-| оценка одной пары | **1546 мс** |
+| model size | **266 MB** |
+| loading | 8.3 s |
+| scoring one pair | **1546 ms** |
 
-Качество при этом нормальное — модель различает релевантность уверенно:
+The quality is fine — the model tells relevance apart confidently:
 
 ```
  -2.321  Франшиза по каждому страховому случаю составляет 300 евро.
@@ -22,52 +23,55 @@
 -10.179  Выплата производится в течение десяти рабочих дней.
 ```
 
-## Почему отклонён
+## Why it was rejected
 
-Cross-encoder прогоняет модель на **каждую пару** «запрос + фрагмент».
-Отсюда стоимость:
+A cross-encoder runs the model on **every pair** of "query + chunk".
+Hence the cost:
 
-| что | время |
+| what | time |
 |---|---|
-| весь текущий поиск | **0.3 с** |
-| переранжировать top-5 | 7.7 с |
-| переранжировать top-10 | 15.5 с |
-| переранжировать top-20 | **30.9 с** |
+| the entire current search | **0.3 s** |
+| reranking the top-5 | 7.7 s |
+| reranking the top-10 | 15.5 s |
+| reranking the top-20 | **30.9 s** |
 
-Переранжирование двадцати результатов — это **99× от стоимости всего
-поиска**. Плюс 266 МБ к бинарю, который и так 520 МБ.
+Reranking twenty results is **99x the cost of the whole search**. Plus
+266 MB on top of a binary that is already 520 MB.
 
-## Чего мы лишаемся
+## What we lose
 
-Немногого, и это тоже измерено. Текущие показатели на размеченном
-наборе:
+Not much, and that is measured too. The current figures on the labelled
+set:
 
 | | R@1 | R@3 | MRR |
 |---|---|---|---|
-| правила + разбиение запроса | 9/11 | **11/11** | 0.89 |
+| rules + query splitting | 9/11 | **11/11** | 0.89 |
 
-**R@3 = 11/11**: нужный фрагмент всегда в тройке. Реранкер улучшает
-именно порядок внутри top-k — то есть ту часть, где уже почти нет ошибок.
-Потолок улучшения здесь: перевести 2 из 11 вопросов с позиций 2–3 на
-первую. За 31 секунду и 266 МБ.
+**R@3 = 11/11**: the right chunk is always in the top three. A reranker
+improves exactly the order inside the top-k — that is, the part where
+there are almost no mistakes left. The ceiling of the improvement here
+is moving 2 of 11 questions from positions 2–3 to the first one. For 31
+seconds and 266 MB.
 
-## Когда вернуться к вопросу
+## When to revisit this
 
-Три условия, при которых расчёт изменится:
+Three conditions under which the arithmetic changes:
 
-1. **Корпус вырастет до тысяч документов.** Тогда R@3 просядет, и
-   реранкер получит что улучшать.
-2. **Появится железо посильнее.** На настольном процессоре 1546 мс
-   превращаются в десятки миллисекунд, и 20 пар укладываются в секунду.
-3. **Найдётся лёгкий многоязычный cross-encoder.** `ms-marco-MiniLM-L-6`
-   быстрее на порядок, но **только английский** — для русских документов
-   бесполезен. Многоязычных мелких моделей на момент проверки нет.
+1. **The corpus grows to thousands of documents.** Then R@3 will sag
+   and the reranker will have something to improve.
+2. **Stronger hardware appears.** On a desktop processor 1546 ms turn
+   into tens of milliseconds, and 20 pairs fit into a second.
+3. **A light multilingual cross-encoder shows up.**
+   `ms-marco-MiniLM-L-6` is an order of magnitude faster, but **English
+   only** — useless for Russian documents. At the time of checking there
+   were no small multilingual models.
 
-## Что сделано вместо
+## What was done instead
 
-Дешёвые приёмы, дающие сопоставимый эффект за ~0 мс:
+Cheap techniques with a comparable effect at ~0 ms:
 
-- **разбиение составного вопроса** — каждая часть ищется отдельно,
-  результаты сливаются RRF;
-- **расширение запроса правилами** — MRR 0.82 → 0.89;
-- **слияние RRF** — согласие независимых методов вместо доверия одному.
+- **splitting a compound question** — each part is searched separately
+  and the results are fused with RRF;
+- **query expansion by rules** — MRR 0.82 → 0.89;
+- **RRF fusion** — the agreement of independent methods instead of
+  trusting one.

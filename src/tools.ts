@@ -1,37 +1,38 @@
-// Внешние программы, без которых часть форматов не читается.
+// External programs without which some formats cannot be read.
 //
-// 🔴 ЗАЧЕМ ЯВНАЯ ПРОВЕРКА. Все вызовы идут через `.nothrow()`, поэтому
-// ОТСУТСТВИЕ программы выглядело ровно как «текста не нашлось»: скан
-// молча давал пустую расшифровку, а картинка — пустой OCR. Отличить
-// «нет tesseract» от «на картинке нечего распознавать» было невозможно,
-// хотя лечится это одной строкой установки.
+// 🔴 WHY AN EXPLICIT CHECK. Every call goes through `.nothrow()`, so a
+// MISSING program looked exactly like "no text found": a scan silently
+// produced an empty transcript, an image an empty OCR. Telling "no
+// tesseract" from "nothing to recognise in this picture" was impossible,
+// even though the cure is a single install command.
 //
-// Программы НЕ вшиваются в бинарь: tesseract с языками весит сотни
-// мегабайт и существует во всех системах как пакет, а ffmpeg и poppler
-// у большинства уже стоят. Вшивание раздуло бы бинарь ради того, что
-// ставится одной командой.
+// The programs are NOT embedded into the binary: tesseract with its
+// languages weighs hundreds of megabytes and exists as a package on
+// every system, while ffmpeg and poppler are already installed for most
+// people. Embedding would bloat the binary for something one command
+// installs.
 
-/** Что сломается без программы — попадает в предупреждение. */
+/** What breaks without the program — goes into the warning. */
 const PURPOSE: Record<string, string> = {
-  tesseract: 'распознавание текста на картинках и сканах',
-  pdftotext: 'текстовый слой PDF',
-  pdftoppm: 'рендер страниц PDF для распознавания',
-  ffmpeg: 'расшифровка аудио и видео',
-  // 🔴 ffprobe ОТДЕЛЬНО, хотя приезжает тем же пакетом: durationOf()
-  // зовёт именно его, и собранный без него ffmpeg дал бы длительность 0
-  // без единого объяснения.
-  ffprobe: 'длительность аудио и видео',
-  magick: 'подготовка картинок для Florence-2',
+  tesseract: 'text recognition in images and scans',
+  pdftotext: 'PDF text layer',
+  pdftoppm: 'rendering PDF pages for recognition',
+  ffmpeg: 'audio and video transcription',
+  // 🔴 ffprobe LISTED SEPARATELY even though it ships in the same
+  // package: durationOf() calls exactly this one, and an ffmpeg built
+  // without it would report a duration of 0 with no explanation at all.
+  ffprobe: 'audio and video duration',
+  magick: 'image preparation for Florence-2',
 };
 
-/** Как поставить, по менеджеру пакетов каждой системы. */
+/** How to install it, per each system's package manager. */
 const INSTALL: Record<string, Record<string, string>> = {
   tesseract: {
     darwin: 'brew install tesseract tesseract-lang',
     linux: 'sudo apt install tesseract-ocr tesseract-ocr-rus',
     win32: 'scoop install tesseract',
   },
-  // pdftotext и pdftoppm — один пакет poppler
+  // pdftotext and pdftoppm are one package: poppler
   pdftotext: {
     darwin: 'brew install poppler',
     linux: 'sudo apt install poppler-utils',
@@ -60,42 +61,43 @@ const INSTALL: Record<string, Record<string, string>> = {
 };
 
 /**
- * Есть ли программа в PATH.
+ * Whether the program is in PATH.
  *
- * Bun.which, а не `command -v` через оболочку: не поднимает процесс и
- * одинаково работает на Windows.
+ * Bun.which rather than `command -v` through a shell: it starts no
+ * process and behaves the same on Windows.
  */
 export function hasTool(name: string): boolean {
   return Bun.which(name) !== null;
 }
 
 /**
- * Текст про недостающую программу.
+ * The text about a missing program.
  *
- * Отделён от проверки, чтобы его можно было проверить тестом для любой
- * системы, а не только для той, где тест запущен.
+ * Separated from the check so it can be tested for any system, not only
+ * for the one the test happens to run on.
  *
- * Сообщение сразу содержит команду установки: предупреждение, по
- * которому непонятно, что делать, ничем не лучше молчания.
+ * The message carries the install command right away: a warning that
+ * leaves you wondering what to do is no better than silence.
  */
 export function describeMissing(name: string, platform = process.platform): string {
   const how = INSTALL[name]?.[platform];
   const purpose = PURPOSE[name];
-  return `нет программы ${name}`
+  return `${name} is not installed`
     + (purpose ? ` (${purpose})` : '')
-    + (how ? ` — установите: ${how}` : '');
+    + (how ? ` — install it: ${how}` : '');
 }
 
-/** Сообщение о недостающей программе — или null, если она на месте. */
+/** Message about a missing program — or null when it is there. */
 export function missingTool(name: string): string | null {
   return hasTool(name) ? null : describeMissing(name);
 }
 
 /**
- * Все внешние программы, которыми пользуется приложение.
+ * Every external program the application uses.
  *
- * Один список на всё: он же показывается в --status, он же в TUI. Две
- * копии разошлись бы, и человек увидел бы «всё на месте» при нехватке.
+ * One list for everything: --status shows it, the TUI shows it. Two
+ * copies would drift apart, and a person would see "all present" while
+ * something was missing.
  */
 export const TOOLS = [
   'pdftotext', 'pdftoppm', 'tesseract', 'ffmpeg', 'ffprobe', 'magick',
@@ -104,9 +106,9 @@ export const TOOLS = [
 export interface ToolInfo {
   name: string;
   purpose: string;
-  /** Есть ли в PATH. */
+  /** Present in PATH. */
   ok: boolean;
-  /** Команда установки для текущей системы. */
+  /** Install command for the current system. */
   install: string;
 }
 
@@ -119,7 +121,7 @@ export function toolStatus(platform = process.platform): ToolInfo[] {
   }));
 }
 
-/** Первая недостающая из списка. Нужен весь набор — хватит одного отказа. */
+/** First missing one from the list. The whole set is needed — one refusal is enough. */
 export function missingAnyTool(...names: string[]): string | null {
   for (const n of names) {
     const m = missingTool(n);

@@ -1,22 +1,25 @@
-// Лексический поиск BM25 + лёгкий русский стеммер.
+// BM25 lexical search + a light Russian stemmer.
 //
-// Зачем вообще, когда есть эмбеддинги: BM25 находит ТОЧНЫЕ совпадения,
-// которые вектор размывает — номера («77-АБ»), суммы («300 евро»), имена
-// собственные, редкие термины. Замер 2026-11-22: BM25 в одиночку 4/12 R@1,
-// E5 8/12, но их СЛИЯНИЕ даёт 8/12 R@1 при R@3 11/12 против 10/12 — то
-// есть BM25 вытаскивает то, что вектор не видит, и наоборот.
+// Why have it at all when there are embeddings: BM25 finds EXACT
+// matches that a vector blurs — numbers ("77-AB"), amounts ("300
+// euro"), proper names, rare terms. Measured 2026-11-22: BM25 alone
+// 4/12 R@1, E5 8/12, but their FUSION gives 8/12 R@1 with R@3 11/12
+// against 10/12 — that is, BM25 pulls out what the vector does not see,
+// and vice versa.
 //
-// 🔴 ГЛАВНАЯ ГРАБЛЯ, стоившая целого замера (2026-11-22):
-//    `\b` в JS определён через [A-Za-z0-9_] и НЕ РАБОТАЕТ С КИРИЛЛИЦЕЙ.
+// 🔴 THE MAIN TRAP, which cost an entire measurement (2026-11-22):
+//    `\b` in JS is defined through [A-Za-z0-9_] and DOES NOT WORK WITH
+//    CYRILLIC.
 //    /\b(зуб)/i.test('зуб заболел') === false
-//    Из-за этого 17 правил синонимов молча не срабатывали, и измерение
-//    показывало «переписывание запроса не даёт прироста» (0/12 изменений).
-//    Поэтому здесь НЕТ ни одного `\b`: токенизация идёт через \p{L}\p{N}
-//    с флагом u, и это проверяется тестом на кириллице.
+//    Because of that 17 synonym rules silently never fired, and the
+//    measurement showed "query rewriting gives no gain" (0/12 changes).
+//    So there is NOT a single `\b` here: tokenisation goes through
+//    \p{L}\p{N} with the u flag, and that is checked by a test on
+//    Cyrillic.
 
 /**
- * Токенизация: последовательности букв/цифр, в нижнем регистре.
- * Через \p{L}, а не [a-z], иначе кириллица просто выпадет.
+ * Tokenisation: runs of letters/digits, lowercased.
+ * Through \p{L} and not [a-z], otherwise Cyrillic simply falls out.
  *
  * @param {string} text
  * @returns {string[]}
@@ -32,39 +35,36 @@ export function tokenize(text) {
   return out;
 }
 
-// Окончания русского языка, от длинных к коротким. Порядок важен:
-// «ость» должно сработать раньше «ю», иначе «беременностью» -> «беременность»
-// не произойдёт.
-// Окончания русского языка. СОРТИРУЮТСЯ ПО ДЛИНЕ при инициализации:
-// порядок в литерале ненадёжен, а короткий суффикс, проверенный раньше
-// длинного, обрезает не то («сервисной» -> «сервисно» вместо «сервисн»,
-// потому что «й» сработало раньше «ой»). Это была реальная ошибка,
-// пойманная попарным тестом словоформ.
+// Russian endings. They are SORTED BY LENGTH at initialisation: the
+// order in the literal is unreliable, and a short suffix checked before
+// a long one cuts the wrong thing ("сервисной" -> "сервисно" instead of
+// "сервисн", because "й" fired before "ой"). That was a real bug,
+// caught by a pairwise test over word forms.
 const SUFFIXES = [
-  // причастия и отглагольные
+  // participles and verbal forms
   'ованиями', 'ованиям', 'ованием', 'ованные', 'ованных', 'ованная',
   'ующий', 'ающий', 'ящий', 'ющий', 'вшись', 'вшийся', 'вшая',
-  // существительные
+  // nouns
   'остью', 'остей', 'остям', 'ости', 'ость',
   'ениями', 'аниями', 'ениям', 'аниям', 'ением', 'анием',
   'ения', 'ание', 'ания', 'ению', 'анию', 'ении', 'ании', 'ение',
   'иями', 'ями', 'ами', 'ием', 'ьев', 'ьем', 'ией', 'иям', 'иях',
-  // прилагательные — полные формы
+  // adjectives — full forms
   'ыми', 'ими', 'ого', 'его', 'ому', 'ему', 'ую', 'юю',
   'ый', 'ий', 'ая', 'яя', 'ое', 'ее', 'ые', 'ие',
   'ой', 'ей', 'ым', 'им', 'ом', 'ем', 'ых', 'их',
-  // падежные
+  // case endings
   'ах', 'ях', 'ов', 'ев', 'ам', 'ям', 'ми', 'ою', 'ею', 'ью',
   'а', 'я', 'о', 'е', 'у', 'ю', 'ы', 'и', 'ь', 'й',
 ].sort((a, b) => b.length - a.length);
 
 /**
- * Лёгкий суффиксный стеммер. Не морфологический анализатор, а отсечение
- * окончаний — этого достаточно, чтобы «франшиза»/«франшизы» и
- * «сервисная»/«сервисной» попали в один токен.
+ * A light suffix stemmer. Not a morphological analyser but ending
+ * removal — enough for "франшиза"/"франшизы" and
+ * "сервисная"/"сервисной" to land on the same token.
  *
- * Короткие слова (<= 4 букв) не трогаем: «дом» -> «д» навредит сильнее,
- * чем помогут совпадения.
+ * Short words (<= 4 letters) are left alone: "дом" -> "д" would do more
+ * harm than the matches would do good.
  *
  * @param {string} token
  * @returns {string}
@@ -80,7 +80,7 @@ export function stem(token) {
 }
 
 /**
- * Токенизация + стемминг одной операцией.
+ * Tokenisation and stemming in one operation.
  * @param {string} text
  * @returns {string[]}
  */
@@ -89,11 +89,12 @@ export function analyze(text) {
 }
 
 /**
- * Индекс BM25.
+ * The BM25 index.
  *
- * Параметры k1=1.2, b=0.75 — стандартные. b управляет штрафом за длину
- * документа; для чанков примерно одной длины он почти не играет, но
- * оставлен, потому что PDF-страницы и короткие заметки соседствуют.
+ * The parameters k1=1.2, b=0.75 are the standard ones. b controls the
+ * penalty for document length; for chunks of roughly equal length it
+ * barely matters, but it is kept because PDF pages and short notes live
+ * side by side.
  */
 export class BM25 {
   /**
@@ -108,7 +109,7 @@ export class BM25 {
     this.ids = [];
     /** @type {number[]} */
     this.lengths = [];
-    /** @type {Map<string, Map<number, number>>} термин -> (док -> частота) */
+    /** @type {Map<string, Map<number, number>>} term -> (doc -> frequency) */
     this.postings = new Map();
     this.totalLength = 0;
   }
@@ -124,7 +125,7 @@ export class BM25 {
   /**
    * @param {string} id
    * @param {string} text
-   * @returns {number} индекс документа
+   * @returns {number} the document's index
    */
   add(id, text) {
     const terms = analyze(text);
@@ -149,14 +150,14 @@ export class BM25 {
   }
 
   /**
-   * Удаляет документы по предикату и ПЕРЕСТРАИВАЕТ индекс.
+   * Removes documents by a predicate and REBUILDS the index.
    *
-   * Перестройка, а не пометка удалённым: иначе idf считается по мёртвым
-   * документам и ранжирование плывёт тем сильнее, чем больше удалено.
+   * A rebuild rather than a tombstone: otherwise idf is computed over
+   * dead documents and ranking drifts the more, the more was removed.
    *
    * @param {(id: string) => boolean} pred
-   * @param {(id: string) => string | undefined} getText как получить текст уцелевших
-   * @returns {number} сколько удалено
+   * @param {(id: string) => string | undefined} getText how to get the text of the survivors
+   * @returns {number} how many were removed
    */
   removeWhere(pred, getText) {
     const keep = this.ids.filter((id) => !pred(id));
@@ -192,7 +193,7 @@ export class BM25 {
       const p = this.postings.get(term);
       if (!p) continue;
       const df = p.size;
-      // idf с +1 внутри логарифма — не уходит в минус на частых терминах
+      // idf with +1 inside the logarithm — it never goes negative on frequent terms
       const idf = Math.log(1 + (this.size - df + 0.5) / (df + 0.5));
       for (const [doc, f] of p) {
         const len = this.lengths[doc] ?? 0;

@@ -1,32 +1,39 @@
-// Эмбеддер на Transformers.js (multilingual-e5-small, ONNX/WASM).
+// The embedder on Transformers.js (multilingual-e5-small, ONNX/WASM).
 //
-// ЗАМЕРЕНО 2026-11-22 на Redmi Note 10 Pro (Snapdragon 732G, wasm, 4 потока):
-//   загрузка модели  7.2 с
-//   эмбеддинг        ~438 мс на текст
-//   384 измерения, ранжирование корректное (0.87 / 0.80 / 0.69)
+// MEASURED 2026-11-22 on a Redmi Note 10 Pro (Snapdragon 732G, wasm, 4
+// threads):
+//   model loading  7.2 s
+//   embedding      ~438 ms per text
+//   384 dimensions, ranking correct (0.87 / 0.80 / 0.69)
 //
-// ЧЕТЫРЕ ОБХОДА, без которых это не работает в Alpine/musl/aarch64.
-// Все проверены вчера; ни один не требует патча библиотеки:
+// FOUR WORKAROUNDS, without which this does not work on
+// Alpine/musl/aarch64. All of them verified; none requires patching the
+// library:
 //
-// 1. native onnxruntime-node НЕ ЛИНКУЕТСЯ:
+// 1. The native onnxruntime-node DOES NOT LINK:
 //      Error relocating libonnxruntime.so.1: __getauxval: symbol not found
-//    Это glibc-символ, здесь musl. Папку node_modules/onnxruntime-node
-//    надо просто убрать (см. tools/setup-model.sh).
+//    That is a glibc symbol, and this is musl. The
+//    node_modules/onnxruntime-node directory simply has to be removed
+//    (see tools/setup-model.sh).
 //
-// 2. exports в package.json ЗАПРЕЩАЕТ подпуть ./dist/transformers.web.js.
-//    Обход: import по АБСОЛЮТНОМУ ПУТИ — на file:// карта exports не влияет.
+// 2. exports in package.json FORBIDS the ./dist/transformers.web.js
+//    subpath. Workaround: import BY ABSOLUTE PATH — the exports map
+//    does not affect file://.
 //
-// 3. Библиотека под Node ВСЕГДА берёт native: проверка IS_NODE_ENV идёт
-//    раньше web-ветки и вычисляется ОДИН раз при импорте из
-//    process.release.name. Обход: временно скрыть process.release ДО
-//    импорта и вернуть после.
-//    ⚠️ Глобальный Symbol.for('onnxruntime') НЕ годится: он минует блок,
-//    заполняющий supportedDevices, и даёт «Unsupported device: wasm».
+// 3. Under Node the library ALWAYS takes the native path: the
+//    IS_NODE_ENV check comes before the web branch and is computed ONCE
+//    at import time from process.release.name. Workaround: hide
+//    process.release temporarily BEFORE the import and restore it
+//    afterwards.
+//    ⚠️ A global Symbol.for('onnxruntime') is NOT suitable: it bypasses
+//    the block that fills supportedDevices and yields "Unsupported
+//    device: wasm".
 //
-// 4. web-сборка не линкует node:fs => локальные модели не читаются.
-//    Обход: перехват env.fetch, возвращающий new Response(buf) из файла.
-//    ⚠️ env.useCustomCache НЕ использовать — отдаёт строку-путь и ломается
-//    с ERR_INVALID_URL в web-режиме.
+// 4. The web build does not link node:fs => local models cannot be
+//    read. Workaround: intercept env.fetch and return new Response(buf)
+//    from a file.
+//    ⚠️ Do NOT use env.useCustomCache — it returns a path string and
+//    breaks with ERR_INVALID_URL in web mode.
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -37,7 +44,7 @@ const DEFAULT_MODEL = 'Xenova/multilingual-e5-small';
 const DEFAULT_DIM = 384;
 
 /**
- * @param {string} modelDir каталог с config.json, tokenizer.json и onnx/
+ * @param {string} modelDir the directory with config.json, tokenizer.json and onnx/
  * @param {object} [opts]
  * @param {string} [opts.modelId]
  * @param {boolean} [opts.quantized]
@@ -51,9 +58,9 @@ export async function createEmbedder(modelDir, opts = {}) {
     'node_modules/@huggingface/transformers/dist/transformers.web.js',
   );
 
-  // Обход 3: скрыть process.release до импорта, вернуть сразу после.
+  // Workaround 3: hide process.release before the import, restore it right after.
   const savedRelease = process.release;
-  // @ts-ignore — намеренная временная подмена
+  // @ts-ignore — a deliberate temporary substitution
   delete process.release;
   /** @type {any} */
   let lib;
@@ -68,22 +75,23 @@ export async function createEmbedder(modelDir, opts = {}) {
 
   env.allowRemoteModels = false;
   env.allowLocalModels = true;
-  // 🔴 ПЯТОЕ препятствие (не встречалось вчера): onnxruntime-web создаёт
-  // воркер через blob:-URL, а ESM-загрузчик Node поддерживает только
+  // 🔴 A FIFTH obstacle (not seen before): onnxruntime-web creates its
+  // worker through a blob: URL, while Node's ESM loader supports only
   // file:/data:/node: => 'no available backend found. ERR: [wasm]
   // ERR_UNSUPPORTED_ESM_URL_SCHEME ... Received protocol blob:'.
-  // Однопоточный режим не создаёт воркер вовсе. В БРАУЗЕРЕ это не нужно:
-  // там blob: работает, и numThreads=4 даёт реальное ускорение.
+  // Single-threaded mode creates no worker at all. IN THE BROWSER this
+  // is unnecessary: blob: works there and numThreads=4 gives a real
+  // speed-up.
   env.backends.onnx.wasm.numThreads = 1;
   env.backends.onnx.wasm.proxy = false;
-  // wasmPaths ДОЛЖЕН быть file://-URL, а не путём: ESM-загрузчик Node
-  // принимает только схемы file:/data:/node:, и голый путь он трактует
-  // как https:, уходя на CDN (который здесь недоступен).
+  // wasmPaths MUST be a file:// URL and not a path: Node's ESM loader
+  // accepts only the file:/data:/node: schemes, and treats a bare path
+  // as https:, going to a CDN (which is unavailable here).
   env.backends.onnx.wasm.wasmPaths = pathToFileURL(
     join(process.cwd(), 'node_modules/onnxruntime-web/dist/'),
   ).href;
 
-  // Обход 4: отдаём файлы модели из локального каталога через fetch.
+  // Workaround 4: serve the model files from a local directory through fetch.
   const originalFetch = env.fetch ?? globalThis.fetch;
   /** @param {any} input @param {any} init */
   env.fetch = async (input, init) => {

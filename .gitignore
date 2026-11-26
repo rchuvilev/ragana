@@ -1,8 +1,9 @@
 node_modules/
 *.apk
 models/
-# Рабочее место, которое программа создаёт рядом с собой: база, чужие
-# документы и история поисков. В репозитории ему делать нечего.
+# The workspace the program creates next to itself: the database,
+# somebody's documents and the search history. It has no place in the
+# repository.
 /ragana/
 build/
 dist/

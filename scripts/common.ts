@@ -1,8 +1,9 @@
-// Общее для всех скриптов сборки.
+// What every build script shares.
 //
-// Каждая цель собирается в СВОЮ папку dist-*, чтобы сборки не затирали
-// друг друга: иначе параллельный запуск двух целей даёт бинарь от одной
-// с именем от другой, и понять это можно только по размеру.
+// Each target is built into ITS OWN dist-* folder so the builds do not
+// overwrite each other: otherwise running two targets in parallel gives
+// the binary of one under the name of the other, and the only way to
+// tell is by its size.
 
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -10,13 +11,13 @@ import { join } from 'node:path';
 export const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 
 export interface Target {
-  /** Имя npm-скрипта без префикса build: */
+  /** The npm script's name without the build: prefix. */
   id: string;
-  /** Папка назначения. */
+  /** The destination folder. */
   dist: string;
-  /** Цель bun build --target, либо null для текущей системы. */
+  /** The bun build --target value, or null for the current system. */
   bunTarget: string | null;
-  /** Имя исполняемого файла внутри dist. */
+  /** The executable's name inside dist. */
   binary: string;
 }
 
@@ -52,27 +53,27 @@ export function say(msg: string): void {
 }
 
 export function mb(bytes: number): string {
-  return `${(bytes / 1048576).toFixed(1)} МБ`;
+  return `${(bytes / 1048576).toFixed(1)} MB`;
 }
 
-/** Версия из package.json — один источник правды для всех сборок. */
+/** The version from package.json — one source of truth for every build. */
 export async function version(): Promise<string> {
   const pkg = await Bun.file(join(ROOT, 'package.json')).json();
   return pkg.version ?? '0.0.0';
 }
 
-/** Готовит vendor/ — без него сборка упадёт на отсутствующем ort-common. */
+/** Prepares vendor/ — without it the build fails on a missing ort-common. */
 export async function ensureVendor(): Promise<void> {
   const marker = join(ROOT, 'vendor', 'ort-common.mjs');
   if (await Bun.file(marker).exists()) return;
-  say('подготовка vendor/');
+  say('preparing vendor/');
   const proc = Bun.spawn(['sh', join(ROOT, 'tools', 'vendor.sh')], {
     cwd: ROOT, stdout: 'inherit', stderr: 'inherit',
   });
-  if ((await proc.exited) !== 0) throw new Error('не удалось собрать vendor/');
+  if ((await proc.exited) !== 0) throw new Error('could not build vendor/');
 }
 
-/** Чистая папка назначения. */
+/** A clean destination folder. */
 export async function freshDist(dist: string): Promise<string> {
   const dir = join(ROOT, dist);
   await rm(dir, { recursive: true, force: true });
@@ -86,11 +87,11 @@ export interface BuildResult {
 }
 
 /**
- * Собирает один бинарь.
+ * Builds one binary.
  *
- * Проверяется не факт создания файла, а его размер: при ошибке
- * компиляции bun может оставить обрезанный файл, и `ls` покажет его как
- * существующий.
+ * What is checked is not that a file appeared but its size: on a
+ * compilation error bun can leave a truncated file behind, and `ls`
+ * will show it as existing.
  */
 export async function compile(
   target: Target, dist: string, extraArgs: string[] = [],
@@ -103,24 +104,27 @@ export async function compile(
     '--outfile', out,
   ];
 
-  const proc = Bun.spawn(['bun', ...args], {
+  // process.execPath and not 'bun': the build runs through the very
+  // interpreter that started this script — the project's own bun from
+  // node_modules, not whatever happens to be in PATH.
+  const proc = Bun.spawn([process.execPath, ...args], {
     cwd: ROOT, stdout: 'inherit', stderr: 'inherit',
   });
   if ((await proc.exited) !== 0) {
-    throw new Error(`сборка ${target.id} завершилась с ошибкой`);
+    throw new Error(`the ${target.id} build failed`);
   }
 
   const file = Bun.file(out);
-  if (!(await file.exists())) throw new Error(`нет файла: ${out}`);
-  // Нижняя граница: пустой рантайм Bun весит ~75 МБ, поэтому всё, что
-  // меньше 50 МБ, — заведомо обрезанная сборка.
+  if (!(await file.exists())) throw new Error(`no file: ${out}`);
+  // The lower bound: an empty Bun runtime weighs ~75 MB, so anything
+  // under 50 MB is certainly a truncated build.
   if (file.size < 50 * 1024 * 1024) {
-    throw new Error(`подозрительно малый бинарь: ${mb(file.size)}`);
+    throw new Error(`suspiciously small binary: ${mb(file.size)}`);
   }
   return { path: out, bytes: file.size };
 }
 
-/** Копирует файл, создавая каталоги. */
+/** Copies a file, creating the directories. */
 export async function copy(from: string, to: string): Promise<void> {
   await mkdir(join(to, '..'), { recursive: true }).catch(() => {});
   await Bun.write(to, Bun.file(from));

@@ -1,8 +1,8 @@
-// Обёртка над core/lang.mjs.
+// A wrapper over core/lang.mjs.
 //
-// Сама логика живёт в ядре и работает в браузере без изменений: там нет
-// ни одного платформенного вызова. Этот файл существует, чтобы
-// TypeScript-код в src/ импортировал её привычным путём.
+// The logic itself lives in the core and runs in the browser unchanged:
+// there is not a single platform call in it. This file exists so that
+// the TypeScript code in src/ can import it the usual way.
 export {
   scriptProfile, isMostlyLatin, tesseractLangs, florenceDecision,
 } from '../core/lang.mjs';

@@ -1,29 +1,31 @@
-// Извлечение текстового слоя PDF без внешних зависимостей.
+// Extracting a PDF's text layer with no external dependencies.
 //
-// Почему не pdf.js: это ~1.5 МБ, который пришлось бы тащить и в WebView,
-// и в расширение, причём ради одной операции. Здесь разбираются потоки
-// содержимого и операторы показа текста — этого достаточно для PDF с
-// текстовым слоем (договоры, выписки, инструкции), то есть для большинства
-// документов, которые человек кладёт в папку.
+// Why not pdf.js: that is ~1.5 MB which would have to be dragged into
+// the WebView and the extension as well, and all for a single
+// operation. Here the content streams and the text-showing operators
+// are parsed — enough for PDFs with a text layer (contracts,
+// statements, manuals), i.e. for most of the documents a person puts
+// into the folder.
 //
-// ЧЕГО ЭТО НЕ УМЕЕТ, честно:
-//   - сканы и фото: там нет текстового слоя вообще, нужен OCR
-//   - шифрованные PDF
-//   - экзотические кодировки CID без ToUnicode
-// Во всех этих случаях возвращается пустой/короткий текст, и вызывающий
-// обязан это заметить — см. looksEmpty().
+// WHAT THIS CANNOT DO, honestly:
+//   - scans and photos: they have no text layer at all, OCR is needed
+//   - encrypted PDFs
+//   - exotic CID encodings without ToUnicode
+// In all those cases an empty/short text comes back, and the caller has
+// to notice that — see looksEmpty().
 
 import { inflateSync } from 'node:zlib';
 
 /**
- * Декодирует ASCII85 (фильтр /ASCII85Decode).
+ * Decodes ASCII85 (the /ASCII85Decode filter).
  *
- * 🔴 Этот фильтр НЕ был учтён в первой версии, и на реальном PDF
- * (Flights_AGP-RIX, 51 КБ) извлекалось РОВНО 0 символов при шести
- * успешно распакованных Flate-потоках. Диагноз дал позитивный контроль:
- * у двух потоков фильтр оказался КАСКАДОМ [/ASCII85Decode /FlateDecode],
- * и inflate падал с 'incorrect header check'. Ноль на выходе — всегда
- * повод проверить, а не принять.
+ * 🔴 This filter was NOT accounted for in the first version, and on a
+ * real PDF (Flights_AGP-RIX, 51 KB) EXACTLY 0 characters were extracted
+ * while six Flate streams decompressed successfully. The diagnosis came
+ * from a positive control: two of the streams had a CASCADE filter
+ * [/ASCII85Decode /FlateDecode], and inflate failed with 'incorrect
+ * header check'. A zero on the output is always a reason to check, not
+ * to accept.
  *
  * @param {Buffer} input
  * @returns {Buffer}
@@ -65,7 +67,7 @@ function ascii85Decode(input) {
 }
 
 /**
- * Находит все объекты потока и распаковывает их.
+ * Finds every stream object and decompresses them.
  * @param {Uint8Array} bytes
  * @returns {Array<{header: string, data: string, objNum: number}>}
  */
@@ -82,7 +84,7 @@ function extractStreams(bytes) {
     const end = latin.indexOf('endstream', start);
     if (end === -1) break;
 
-    // Заголовок объекта перед stream — ищем фильтр
+    // The object header before stream — we look for the filter
     const headStart = Math.max(0, latin.lastIndexOf('obj', start) - 40);
     const header = latin.slice(headStart, start);
 
@@ -90,8 +92,8 @@ function extractStreams(bytes) {
     if (latin[dataStart] === '\r') dataStart++;
     if (latin[dataStart] === '\n') dataStart++;
 
-    // Фильтры применяются КАСКАДОМ в порядке объявления:
-    // /Filter [ /ASCII85Decode /FlateDecode ] означает сперва ascii85, потом inflate
+    // Filters apply as a CASCADE in the order declared:
+    // /Filter [ /ASCII85Decode /FlateDecode ] means ascii85 first, then inflate
     /** @type {Buffer} */
     let data = Buffer.from(buf.subarray(dataStart, end));
     try {
@@ -106,8 +108,8 @@ function extractStreams(bytes) {
         });
       }
     } catch {
-      // битый, зашифрованный или нетекстовый поток — в PDF полно потоков,
-      // которые нас не интересуют (шрифты, картинки)
+      // a broken, encrypted or non-text stream — a PDF is full of
+      // streams we do not care about (fonts, images)
     }
 
     pos = end + 'endstream'.length;
@@ -116,7 +118,7 @@ function extractStreams(bytes) {
 }
 
 /**
- * Снимает PDF-экранирование внутри строкового литерала.
+ * Removes PDF escaping inside a string literal.
  * @param {string} s
  * @returns {string}
  */
@@ -137,8 +139,8 @@ function unescapePdfString(s) {
 }
 
 /**
- * Декодирует hex-строку <...> в текст.
- * Чаще всего это UTF-16BE, что типично для кириллицы в PDF.
+ * Decodes a hex string <...> into text.
+ * Most often it is UTF-16BE, which is typical for Cyrillic in a PDF.
  * @param {string} hex
  * @returns {string}
  */
@@ -159,11 +161,11 @@ function decodeHexString(hex) {
 }
 
 /**
- * Вытаскивает текст из потока содержимого страницы.
+ * Pulls the text out of a page's content stream.
  *
- * Интересуют операторы Tj, TJ, ' и " — всё, что показывает текст.
- * TJ принимает массив, где числа — кернинг; крупный отрицательный сдвиг
- * означает пробел, поэтому он восстанавливается.
+ * The operators of interest are Tj, TJ, ' and " — everything that shows
+ * text. TJ takes an array in which the numbers are kerning; a large
+ * negative shift means a space, so it is restored.
  *
  * @param {string} content
  * @returns {string}
@@ -171,7 +173,7 @@ function decodeHexString(hex) {
 function textFromContent(content) {
   /** @type {string[]} */
   const parts = [];
-  // литералы (...) и <...> вместе с предшествующим оператором
+  // literals (...) and <...> together with the preceding operator
   const re = /(\[(?:[^\]\\]|\\.)*\]|\((?:[^)\\]|\\.)*\)|<[0-9a-fA-F\s]*>)\s*(TJ|Tj|'|")/g;
   let m;
   while ((m = re.exec(content)) !== null) {
@@ -179,7 +181,7 @@ function textFromContent(content) {
     const op = m[2];
 
     if (body.startsWith('[')) {
-      // TJ: массив строк и чисел
+      // TJ: an array of strings and numbers
       const inner = /(\((?:[^)\\]|\\.)*\)|<[0-9a-fA-F\s]*>|-?[\d.]+)/g;
       let im;
       let piece = '';
@@ -191,7 +193,7 @@ function textFromContent(content) {
           piece += decodeHexString(tok.slice(1, -1));
         } else {
           const n = parseFloat(tok);
-          if (n <= -100) piece += ' '; // крупный сдвиг = пробел
+          if (n <= -100) piece += ' '; // a large shift means a space
         }
       }
       parts.push(piece);
@@ -208,12 +210,12 @@ function textFromContent(content) {
 }
 
 /**
- * Разбирает карту ToUnicode (CMap) субсет-шрифта.
+ * Parses a subset font's ToUnicode map (CMap).
  *
- * 🔴 БЕЗ ЭТОГО теряются ВСЕ не-ASCII символы. На реальном PDF «Málaga»
- * приходила как «M\200laga»: субсет-шрифт нумерует глифы с нуля, и код
- * 0x80 означает «á» только согласно его собственной карте. Кириллица в
- * таких PDF пострадала бы целиком, а не одной буквой.
+ * 🔴 WITHOUT THIS every non-ASCII character is lost. On a real PDF
+ * "Málaga" arrived as "M\200laga": a subset font numbers its glyphs
+ * from zero, and the code 0x80 means "á" only according to its own map.
+ * Cyrillic in such PDFs would suffer entirely, not by one letter.
  *
  * @param {string} cmap
  * @returns {Map<number, string>}
@@ -234,7 +236,7 @@ function parseToUnicode(cmap) {
     }
   }
 
-  // bfrange: <lo> <hi> <dstStart>  либо  <lo> <hi> [<d1> <d2> ...]
+  // bfrange: <lo> <hi> <dstStart>  or  <lo> <hi> [<d1> <d2> ...]
   const rangeBlocks = cmap.match(/beginbfrange([\s\S]*?)endbfrange/g) ?? [];
   for (const block of rangeBlocks) {
     const re = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(?:<([0-9a-fA-F]+)>|\[([\s\S]*?)\])/g;
@@ -272,7 +274,7 @@ function hexToUtf16(hex) {
 }
 
 /**
- * Применяет карту ToUnicode к извлечённому тексту.
+ * Applies the ToUnicode map to the extracted text.
  * @param {string} text
  * @param {Map<number, string>} map
  * @returns {string}
@@ -289,7 +291,7 @@ function applyCMap(text, map) {
 }
 
 /**
- * Извлекает текст из PDF.
+ * Extracts the text from a PDF.
  *
  * @param {Uint8Array} bytes
  * @returns {string}
@@ -297,10 +299,10 @@ function applyCMap(text, map) {
 export function extractPdfText(bytes) {
   const streams = extractStreams(bytes);
 
-  // Собираем карты ToUnicode из всех потоков, которые ими являются.
-  // Карты объединяются: субсет-шрифты в одном документе обычно не
-  // конфликтуют по кодам, а разбирать привязку шрифт->поток ради
-  // этого — несоразмерная сложность.
+  // We collect the ToUnicode maps from every stream that is one. The
+  // maps are merged: subset fonts within one document usually do not
+  // conflict on codes, and working out the font->stream binding for
+  // this would be disproportionate complexity.
   /** @type {Map<number, string>} */
   const cmap = new Map();
   for (const st of streams) {
@@ -313,7 +315,7 @@ export function extractPdfText(bytes) {
   /** @type {string[]} */
   const pages = [];
   for (const st of streams) {
-    if (!/\b(Tj|TJ)\b/.test(st.data)) continue; // не текстовый поток
+    if (!/\b(Tj|TJ)\b/.test(st.data)) continue; // not a text stream
     const t = applyCMap(textFromContent(st.data), cmap);
     if (t.trim().length > 0) pages.push(t);
   }
@@ -326,10 +328,11 @@ export function extractPdfText(bytes) {
 }
 
 /**
- * Признак того, что текстового слоя нет и нужен OCR.
+ * A sign that there is no text layer and OCR is needed.
  *
- * Отдельной функцией, потому что «пустой результат» обязан быть ЯВНЫМ
- * решением вызывающего, а не молча проиндексированным пустым документом.
+ * A separate function, because "an empty result" has to be an EXPLICIT
+ * decision by the caller rather than a silently indexed empty
+ * document.
  *
  * @param {string} text
  * @param {number} [minChars]

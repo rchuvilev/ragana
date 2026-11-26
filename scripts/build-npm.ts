@@ -1,13 +1,15 @@
 #!/usr/bin/env bun
-// Сборка npm-пакета: bun scripts/build-npm.ts -> dist-npm/
+// Building the npm package: bun scripts/build-npm.ts -> dist-npm/
 //
-// Пакет содержит ЧЕТЫРЕ бинаря и запускатель, который выбирает нужный по
-// платформе — тот же подход, что в claude-plugin-grimoire.
+// The package contains FOUR binaries plus a launcher that picks the
+// right one by platform — the same approach as in
+// claude-plugin-grimoire.
 //
-// ⚠️ РАЗМЕР: четыре бинаря по ~520 МБ = ~2 ГБ. Для npm это за пределами
-// разумного (лимит пакета 2 ГБ, но даже 500 МБ уже неприлично).
-// Поэтому по умолчанию собирается ОДНА платформа — текущая, а полный
-// набор только по флагу --all, для раздачи через GitHub Releases.
+// ⚠️ THE SIZE: four binaries of ~520 MB each = ~2 GB. For npm that is
+// beyond reasonable (the package limit is 2 GB, but even 500 MB is
+// already indecent). So by default ONE platform is built — the current
+// one — and the full set only with the --all flag, for distribution
+// through GitHub Releases.
 
 import { chmod, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -19,12 +21,12 @@ const all = process.argv.includes('--all');
 const ver = await version();
 await ensureVendor();
 
-say(`сборка npm-пакета -> dist-npm${all ? ' (все платформы)' : ' (текущая платформа)'}`);
+say(`building the npm package -> dist-npm${all ? ' (every platform)' : ' (the current platform)'}`);
 const dist = await freshDist('dist-npm');
 await mkdir(join(dist, 'bin'), { recursive: true });
 
-// Имена бинарей в пакете — платформа в имени, чтобы запускатель находил
-// их без догадок.
+// The binaries' names carry the platform so the launcher finds them
+// without guessing.
 const BINARIES: Record<string, string> = {
   'mac:intel': 'ragana-darwin-x64',
   'mac:silicon': 'ragana-darwin-arm64',
@@ -55,9 +57,9 @@ for (const id of ids) {
   console.log(`    ${mb(built.bytes)}`);
 }
 
-// --- запускатель ---
-// Копируется из templates/: писать JS строкой внутри TypeScript — верный
-// способ получить ошибку, которая проявится только у пользователя.
+// --- the launcher ---
+// Copied from templates/: writing JS as a string inside TypeScript is a
+// sure way to get a bug that only shows up for the user.
 await copy(join(ROOT, 'templates', 'launcher-npm.js'), join(dist, 'launcher.js'));
 await chmod(join(dist, 'launcher.js'), 0o755);
 
@@ -65,14 +67,14 @@ await chmod(join(dist, 'launcher.js'), 0o755);
 await Bun.write(join(dist, 'package.json'), JSON.stringify({
   name: 'ragana',
   version: ver,
-  description: 'Локальный RAG по вашим документам: цитаты со страницей и таймкодом. Всё внутри одного файла.',
+  description: 'Local RAG over your documents: citations with a page number and a timecode. Everything inside a single file.',
   keywords: ['rag', 'search', 'embeddings', 'ocr', 'offline', 'local', 'cli'],
   license: 'MIT',
   author: 'hexstack',
   repository: { type: 'git', url: 'git+https://github.com/hexstack-apps/ragana.git' },
   homepage: 'https://github.com/hexstack-apps/ragana#readme',
   bin: { ragana: './launcher.js' },
-  files: ['launcher.js', 'bin/', 'README.md', 'ТРЕБОВАНИЯ.md'],
+  files: ['launcher.js', 'bin/', 'README.md', 'REQUIREMENTS.md'],
   engines: { node: '>=18' },
   os: ['darwin', 'linux', 'win32'],
   cpu: ['x64', 'arm64'],
@@ -80,10 +82,10 @@ await Bun.write(join(dist, 'package.json'), JSON.stringify({
 
 await copy(join(ROOT, 'README.md'), join(dist, 'README.md'));
 
-await Bun.write(join(dist, 'ТРЕБОВАНИЯ.md'), [
-  '# Системные зависимости',
+await Bun.write(join(dist, 'REQUIREMENTS.md'), [
+  '# System dependencies',
   '',
-  'Модель и рантайм внутри бинаря. Для части форматов нужны утилиты:',
+  'The model and the runtime are inside the binary. Some formats need utilities:',
   '',
   '```sh',
   '# Debian/Ubuntu',
@@ -92,14 +94,14 @@ await Bun.write(join(dist, 'ТРЕБОВАНИЯ.md'), [
   'brew install tesseract tesseract-lang poppler ffmpeg imagemagick',
   '```',
   '',
-  'Текст, Markdown и CSV работают без них.',
+  'Text, Markdown and CSV work without them.',
   '',
 ].join('\n'));
 
-console.log(C.g(`\nготово: dist-npm/ (бинарей ${ids.length}, ${mb(total)})`));
+console.log(C.g(`\ndone: dist-npm/ (${ids.length} binaries, ${mb(total)})`));
 if (!all) {
-  console.log(C.dim('  для всех платформ: bun scripts/build-npm.ts --all'));
+  console.log(C.dim('  for every platform: bun scripts/build-npm.ts --all'));
 }
 if (total > 100 * 1024 * 1024) {
-  console.log(C.y(`  ВНИМАНИЕ: ${mb(total)} — велико для npm, раздавайте через Releases`));
+  console.log(C.y(`  WARNING: ${mb(total)} is large for npm, distribute through Releases`));
 }

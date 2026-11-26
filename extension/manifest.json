@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ragana",
   "version": "0.1.0",
-  "description": "Локальный поиск по своим документам с цитатами. Файлы не покидают устройство.",
+  "description": "Local search over your own documents with citations. The files never leave the device.",
   "permissions": ["storage", "unlimitedStorage"],
   "host_permissions": ["https://cdn.jsdelivr.net/*"],
   "action": {

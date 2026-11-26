@@ -7,7 +7,7 @@ import { hasTool, missingTool, describeMissing, TOOLS } from '../src/tools.ts';
 
 const REAL_PDF = '/var/minis/shared/Flights_AGP-RIX_25-26_Oct_2026.pdf';
 
-test('классификация по расширению', () => {
+test('classification by extension', () => {
   expect(kindOf('a.txt')).toBe('text');
   expect(kindOf('a.MD')).toBe('text');
   expect(kindOf('doc.pdf')).toBe('pdf');
@@ -18,7 +18,7 @@ test('классификация по расширению', () => {
   expect(kindOf('noext')).toBe('unsupported');
 });
 
-test('расшифровка нужна только не-текстовым', () => {
+test('only non-text files need a transcript', () => {
   expect(needsTranscript('a.txt')).toBe(false);
   expect(needsTranscript('a.pdf')).toBe(true);
   expect(needsTranscript('a.png')).toBe(true);
@@ -26,28 +26,28 @@ test('расшифровка нужна только не-текстовым', (
   expect(needsTranscript('a.zip')).toBe(false);
 });
 
-test('путь расшифровки — рядом с оригиналом', () => {
+test('the transcript path is next to the original', () => {
   expect(transcriptPath('docs/отчёт.pdf')).toBe('docs/отчёт.pdf.md');
-  // расширение сохраняется, иначе report.pdf и report.docx столкнулись бы
+  // the extension is preserved, otherwise report.pdf and report.docx would collide
   expect(transcriptPath('a/report.docx')).toBe('a/report.docx.md');
 });
 
-test('таймкоды форматируются', () => {
+test('timecodes are formatted', () => {
   expect(stamp(0)).toBe('00:00.000');
   expect(stamp(65.5)).toBe('01:05.500');
   expect(stamp(3599.999)).toBe('59:59.999');
 });
 
-test('парсинг координат-страниц', () => {
-  const md = '# файл\n\n## [с. 1]\n\nПервая\n\n## [с. 7]\n\nСедьмая\n';
+test('parsing page coordinates', () => {
+  const md = '# file\n\n## [p. 1]\n\nFirst\n\n## [p. 7]\n\nSeventh\n';
   const a = parseAnchors(md);
   expect(a.length).toBe(2);
   expect(a[0]!.page).toBe(1);
   expect(a[1]!.page).toBe(7);
-  expect(a[1]!.label).toBe('с. 7');
+  expect(a[1]!.label).toBe('p. 7');
 });
 
-test('парсинг координат-таймкодов', () => {
+test('parsing timecode coordinates', () => {
   const md = '## [00:00.000–00:30.000]\n\nначало\n\n## [01:05.500–01:30.000]\n\nдалее\n';
   const a = parseAnchors(md);
   expect(a.length).toBe(2);
@@ -57,8 +57,8 @@ test('парсинг координат-таймкодов', () => {
   expect(a[1]!.label).toBe('01:05–01:30');
 });
 
-test('якорь по смещению', () => {
-  const md = '## [с. 1]\n\nAAA\n\n## [с. 2]\n\nBBB\n';
+test('an anchor by offset', () => {
+  const md = '## [p. 1]\n\nAAA\n\n## [p. 2]\n\nBBB\n';
   const a = parseAnchors(md);
   const posB = md.indexOf('BBB');
   expect(anchorAt(a, posB)!.page).toBe(2);
@@ -66,20 +66,20 @@ test('якорь по смещению', () => {
   expect(anchorAt(a, posA)!.page).toBe(1);
 });
 
-test('🔴 смещение в шапке относится к ПЕРВОЙ единице, а не к «нигде»', () => {
-  // Раньше возвращался undefined, то есть цитата из шапки оставалась без
-  // координаты. Шапка описывает файл целиком — это первая страница.
-  const md = '<!-- шапка -->\n# файл\n\n- метод: OCR\n\n## [с. 1]\n\nтекст\n';
+test('🔴 an offset in the header belongs to the FIRST unit, not to \"nowhere\"', () => {
+  // It used to return undefined, i.e. a citation from the header had no
+  // coordinate. The header describes the whole file — that is page one.
+  const md = '<!-- header -->\n# file\n\n- method: OCR\n\n## [p. 1]\n\ntext\n';
   const a = parseAnchors(md);
   expect(anchorAt(a, 5)!.page).toBe(1);
 });
 
-test('пустой MD не ломает разбор', () => {
+test('an empty MD does not break the parsing', () => {
   expect(parseAnchors('')).toEqual([]);
   expect(anchorAt([], 0)).toBeUndefined();
 });
 
-test('🟢 РЕАЛЬНЫЙ PDF: страницы и координаты', async () => {
+test('🟢 A REAL PDF: pages and coordinates', async () => {
   if (!(await Bun.file(REAL_PDF).exists())) return;
   const r = await extractToMarkdown(REAL_PDF);
   expect(r.units).toBe(2);
@@ -89,15 +89,15 @@ test('🟢 РЕАЛЬНЫЙ PDF: страницы и координаты', asyn
   const a = parseAnchors(r.markdown);
   expect(a.map((x) => x.page)).toEqual([1, 2]);
 
-  // текст второй страницы обязан находиться ПОСЛЕ её якоря
+  // the second page's text has to come AFTER its anchor
   const p2 = a[1]!;
   const tail = r.markdown.slice(p2.offset);
   expect(tail.length).toBeGreaterThan(100);
-  // не-ASCII сохранены (ToUnicode отрабатывает)
+  // non-ASCII is preserved (ToUnicode does its job)
   expect(r.markdown).toContain('Málaga');
 });
 
-test('🟢 РЕАЛЬНОЕ изображение: OCR кириллицы', async () => {
+test('🟢 A REAL image: OCR of Cyrillic', async () => {
   const img = '/tmp/ocr-test.png';
   if (!(await Bun.file(img).exists())) return;
   const r = await extractToMarkdown(img, { ocrLanguages: 'rus' });
@@ -107,34 +107,34 @@ test('🟢 РЕАЛЬНОЕ изображение: OCR кириллицы', asy
   expect(parseAnchors(r.markdown)[0]!.page).toBe(1);
 });
 
-test('🔴 медиа без согласия: ЧЕСТНЫЙ отказ с оценкой времени', async () => {
+test('🔴 media without consent: an HONEST refusal with a time estimate', async () => {
   const wav = '/tmp/speech.wav';
   if (!(await Bun.file(wav).exists())) return;
   const r = await extractToMarkdown(wav, { media: 'skip' });
   expect(r.units).toBe(0);
   expect(r.markdown).toBe('');
-  // Молчаливая индексация пустого документа была бы хуже отказа
+  // Silently indexing an empty document would be worse than a refusal
   expect(r.warnings.length).toBe(1);
   expect(r.warnings[0]).toContain('--media');
-  expect(r.warnings[0]).toMatch(/\d+ с медиа/);
+  expect(r.warnings[0]).toMatch(/\d+ s of media/);
 });
 
-test('неподдерживаемый формат сообщает о себе', async () => {
+test('an unsupported format reports itself', async () => {
   const tmp = '/tmp/ragana-test.zip';
   await Bun.write(tmp, 'PK\x03\x04fake');
   const r = await extractToMarkdown(tmp);
   expect(r.units).toBe(0);
-  expect(r.warnings[0]).toContain('не поддерживается');
+  expect(r.warnings[0]).toContain('is not supported');
 });
 
-test('🔴 таблицы форматов ядра и платформы СОГЛАСОВАНЫ', async () => {
-  // Страж против расхождения: аудио и видео однажды были ТОЛЬКО в
-  // src/extract.ts, и веб-версия классифицировала mp3 как 'unknown' —
-  // вместо внятного «расшифровка доступна в десктопной версии»
-  // пользователь видел «формат не поддерживается».
+test("🔴 the core's and the platform's format tables AGREE", async () => {
+  // A guard against divergence: audio and video were once ONLY in
+  // src/extract.ts, and the web version classified mp3 as 'unknown' —
+  // instead of a clear "transcription is available in the desktop
+  // version" the user saw "format not supported".
   //
-  // Тест живёт в Bun-наборе, а не в node:test: последний не умеет
-  // импортировать .ts ('Unknown file extension .ts').
+  // The test lives in the Bun set and not in node:test: the latter
+  // cannot import .ts ('Unknown file extension .ts').
   const { detect, formatInfo } = await import('../core/formats.mjs');
   const samples = [
     'a.txt', 'a.md', 'a.csv', 'a.html',
@@ -148,39 +148,41 @@ test('🔴 таблицы форматов ядра и платформы СОГ
     const platform = kindOf(name);
     const core = formatInfo(detect(name, null)).kind;
     if (platform !== core) {
-      mismatched.push(`${name}: платформа=${platform} ядро=${core}`);
+      mismatched.push(`${name}: platform=${platform} core=${core}`);
     }
   }
   expect(mismatched).toEqual([]);
 });
 
-// ---------- внешние программы ----------
+// ---------- the external programs ----------
 
-test('🔴 о недостающей программе сообщается вместе с командой установки', () => {
-  // Раньше отсутствие программы выглядело как «текста не нашлось»:
-  // вызовы идут через .nothrow(), и скан молча давал пустую расшифровку.
+test('🔴 a missing program is reported together with the install command', () => {
+  // A missing program used to look exactly like "no text found": the
+  // calls go through .nothrow(), and a scan silently produced an empty
+  // transcript.
   expect(describeMissing('tesseract', 'darwin'))
     .toContain('brew install tesseract tesseract-lang');
   expect(describeMissing('tesseract', 'linux'))
     .toContain('sudo apt install tesseract-ocr');
   expect(describeMissing('ffmpeg', 'win32')).toContain('scoop install ffmpeg');
-  // назначение программы тоже в тексте: иначе непонятно, что потеряно
-  expect(describeMissing('pdftotext', 'linux')).toContain('текстовый слой PDF');
-  // неизвестное имя не ломает сообщение
-  expect(describeMissing('нечто', 'linux')).toContain('нечто');
+  // the program's purpose is in the text too: otherwise it is unclear
+  // what has been lost
+  expect(describeMissing('pdftotext', 'linux')).toContain('PDF text layer');
+  // an unknown name does not break the message
+  expect(describeMissing('something', 'linux')).toContain('something');
 });
 
-test('наличие программы определяется по действительности', () => {
+test("a program's presence is determined by reality", () => {
   expect(hasTool('sh')).toBe(true);
   expect(missingTool('sh')).toBe(null);
-  expect(hasTool('ragana-нет-такой-программы')).toBe(false);
-  expect(missingTool('ragana-нет-такой-программы')).toMatch(/нет программы/);
+  expect(hasTool('ragana-no-such-program')).toBe(false);
+  expect(missingTool('ragana-no-such-program')).toMatch(/is not installed/);
 });
 
-test('🔴 список программ в коде и в setup-скрипте не разошёлся', async () => {
-  // Два списка (src/tools.ts и tools/setup-tools.sh) неизбежны: скрипт
-  // обязан работать, даже если bun сломан. Но разойдясь, они показали бы
-  // «всё на месте» при нехватке — поэтому совпадение проверяется.
+test('🔴 the program list in the code and in the setup script has not drifted', async () => {
+  // Two lists (src/tools.ts and tools/setup-tools.sh) are unavoidable:
+  // the script has to work even if bun is broken. But once they drift
+  // apart they would show "all present" while something is missing —
   const script = await Bun.file(
     new URL('../tools/setup-tools.sh', import.meta.url).pathname,
   ).text();

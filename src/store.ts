@@ -1,12 +1,14 @@
-// База RAG на bun:sqlite.
+// The RAG database on bun:sqlite.
 //
-// SQLite, а не JSON: при 10 000 фрагментов JSON пришлось бы читать и
-// писать целиком на каждое изменение одного файла, а частичная
-// индексация — ядро требований. Плюс база переживает падение процесса,
-// что для индексации длиной в минуты существенно.
+// SQLite rather than JSON: with 10,000 chunks the JSON would have to be
+// read and written whole on every change to a single file, while
+// incremental indexing is at the core of the requirements. On top of
+// that the database survives a process crash, which matters for an
+// indexing run that lasts minutes.
 //
-// Векторы лежат BLOB'ом (Float32Array как есть), а не массивом чисел:
-// 384 float = 1536 байт против ~4 КБ в JSON, и чтение без разбора.
+// Vectors are stored as a BLOB (a Float32Array as it is) rather than an
+// array of numbers: 384 floats = 1536 bytes against ~4 KB in JSON, and
+// reading needs no parsing.
 
 import { Database } from 'bun:sqlite';
 import type { Chunk } from './types.ts';
@@ -29,9 +31,9 @@ export class RagStore {
   constructor(dbFile: string, private dim: number) {
     this.db = new Database(dbFile, { create: true });
     this.db.exec('PRAGMA journal_mode = WAL');
-    // synchronous=NORMAL: при WAL достаточно для устойчивости к падению
-    // процесса, а полный fsync на каждую вставку замедлил бы индексацию
-    // в разы на телефонной флеш-памяти.
+    // synchronous=NORMAL: with WAL this is enough to survive a process
+    // crash, while a full fsync on every insert would slow indexing
+    // down several times over on phone flash storage.
     this.db.exec('PRAGMA synchronous = NORMAL');
     this.migrate();
   }
@@ -74,7 +76,7 @@ export class RagStore {
     return this.dim;
   }
 
-  // ---------- файлы ----------
+  // ---------- files ----------
 
   allFiles(): Map<string, StoredFile> {
     const rows = this.db.query<StoredFile, []>('SELECT * FROM files').all();
@@ -91,9 +93,9 @@ export class RagStore {
   }
 
   /**
-   * Удаляет файл и ВСЕ его фрагменты одной транзакцией.
-   * Частичное удаление оставило бы цитаты из несуществующего документа —
-   * худший вид отказа, потому что он молчаливый.
+   * Deletes a file and ALL of its chunks in one transaction.
+   * A partial deletion would leave citations from a document that no
+   * longer exists — the worst kind of failure, because it is silent.
    */
   deleteFile(rel: string): number {
     const tx = this.db.transaction((r: string) => {
@@ -107,7 +109,7 @@ export class RagStore {
     return tx(rel);
   }
 
-  // ---------- фрагменты ----------
+  // ---------- chunks ----------
 
   putChunks(rel: string, chunks: Chunk[], vectors: Float32Array[]): void {
     const insert = this.db.prepare(
@@ -116,9 +118,9 @@ export class RagStore {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const tx = this.db.transaction(() => {
-      // Старые фрагменты этого файла убираются ВНУТРИ той же транзакции:
-      // иначе при падении между удалением и вставкой файл остался бы без
-      // фрагментов, числясь проиндексированным.
+      // The file's old chunks are removed INSIDE the same transaction:
+      // otherwise a crash between the delete and the insert would leave
+      // the file with no chunks while counting as indexed.
       this.db.run('DELETE FROM chunks WHERE rel = ?', [rel]);
       for (let i = 0; i < chunks.length; i++) {
         const c = chunks[i]!;
@@ -145,7 +147,7 @@ export class RagStore {
     ).get()?.n ?? 0;
   }
 
-  /** Все фрагменты с векторами — для построения поискового индекса. */
+  /** All chunks with their vectors — for building the search index. */
   loadChunks(): Array<Chunk & { vec: Float32Array | null }> {
     type Row = {
       id: string; rel: string; ord: number; text: string;

@@ -1,11 +1,12 @@
 #!/bin/sh
-# Подключает ragana к агенту.
+# Connects ragana to an agent.
 #
-# Формат плагинов фрагментирован: Claude Code ждёт .claude-plugin/,
-# Codex — секцию в config.toml, Cursor и VS Code — свои json. Но общий
-# знаменатель у всех один: MCP-сервер поверх stdio. Этот скрипт
-# подставляет реальные пути в нужный формат, потому что ручная правка
-# конфигов с плейсхолдерами — частый источник ошибок.
+# The plugin formats are fragmented: Claude Code expects
+# .claude-plugin/, Codex a section in config.toml, Cursor and VS Code
+# their own json files. But they all share one denominator: an MCP
+# server over stdio. This script substitutes the real paths into the
+# right format, because editing configs with placeholders by hand is a
+# frequent source of errors.
 #
 #   sh install.sh claude | codex | cursor | vscode | print
 set -e
@@ -14,22 +15,22 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 AGENT="${1:-print}"
 LAUNCH="$DIR/launcher.js"
 
-[ -f "$LAUNCH" ] || { echo "нет launcher.js рядом со скриптом"; exit 1; }
+[ -f "$LAUNCH" ] || { echo "no launcher.js next to the script"; exit 1; }
 
 case "$AGENT" in
   claude)
     command -v claude > /dev/null 2>&1 || {
-      echo "claude не найден в PATH"; exit 1; }
+      echo "claude was not found in PATH"; exit 1; }
     claude mcp add ragana -- node "$LAUNCH" --mcp
-    echo "подключено к Claude Code"
+    echo "connected to Claude Code"
     ;;
 
   codex)
     CFG="$HOME/.codex/config.toml"
     mkdir -p "$(dirname "$CFG")"
-    # Повторный запуск не должен плодить дубли секции
+    # A repeat run must not produce duplicate sections
     if grep -q 'mcp_servers.ragana' "$CFG" 2> /dev/null; then
-      echo "ragana уже прописан в $CFG"
+      echo "ragana is already registered in $CFG"
       exit 0
     fi
     {
@@ -38,7 +39,7 @@ case "$AGENT" in
       echo 'command = "node"'
       echo "args = [\"$LAUNCH\", \"--mcp\"]"
     } >> "$CFG"
-    echo "добавлено в $CFG"
+    echo "added to $CFG"
     ;;
 
   cursor)
@@ -53,7 +54,7 @@ case "$AGENT" in
   }
 }
 JSON
-    echo "создан .cursor/mcp.json"
+    echo ".cursor/mcp.json created"
     ;;
 
   vscode)
@@ -69,22 +70,22 @@ JSON
   }
 }
 JSON
-    echo "создан .vscode/mcp.json"
+    echo ".vscode/mcp.json created"
     ;;
 
   print)
-    echo "Команда для любого клиента MCP:"
+    echo "The command for any MCP client:"
     echo "  node $LAUNCH --mcp"
     echo
-    echo "Готовые настройки:"
+    echo "Ready-made setups:"
     echo "  sh install.sh claude   — Claude Code"
     echo "  sh install.sh codex    — Codex CLI"
-    echo "  sh install.sh cursor   — Cursor (в текущем проекте)"
-    echo "  sh install.sh vscode   — VS Code Copilot (в текущем проекте)"
+    echo "  sh install.sh cursor   — Cursor (in the current project)"
+    echo "  sh install.sh vscode   — VS Code Copilot (in the current project)"
     ;;
 
   *)
-    echo "агенты: claude | codex | cursor | vscode | print"
+    echo "agents: claude | codex | cursor | vscode | print"
     exit 2
     ;;
 esac

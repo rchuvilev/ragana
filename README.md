@@ -1,113 +1,115 @@
 # ragana
 
-**[Веб-версия → rchuvilev.github.io/ragana](https://rchuvilev.github.io/ragana/)** ·
-[исходники](https://github.com/rchuvilev/ragana)
+**[Web version → rchuvilev.github.io/ragana](https://rchuvilev.github.io/ragana/)** ·
+[sources](https://github.com/rchuvilev/ragana)
 
-Локальный RAG по папке с документами. Кидаете файлы — получаете ответы
-с дословными цитатами и указанием источника. Ничего не уходит с устройства.
+Local RAG over a folder of documents. Drop files in — get answers with
+verbatim citations and their source. Nothing leaves the device.
 
-Одно ядро, три оболочки: **CLI**, **Android APK**, **Chrome-расширение**.
+One core, three shells: **CLI**, **Android APK**, **Chrome extension**.
 
 ```sh
-npm run setup                              # зависимости, модели и внешние программы
-node cli.mjs index --dir ~/Документы
-node cli.mjs ask   --dir ~/Документы "какая франшиза при ДТП"
+npm run setup                           # dependencies, models and external programs
+node cli.mjs index --dir ~/Documents
+node cli.mjs ask   --dir ~/Documents "what is the deductible after an accident"
 ```
 
-## Что умеет
+## What it does
 
 | | |
 |---|---|
-| форматы | текст, Markdown, CSV, HTML, **PDF с текстовым слоем** |
-| поиск | смысловой (E5) + лексический (BM25), слияние RRF |
-| цитаты | дословные, с файлом и номером страницы |
-| обновление | только изменённое: новое, правленое, удалённое, **перемещённое** |
-| приватность | полностью офлайн после загрузки модели |
+| formats | text, Markdown, CSV, HTML, **PDF with a text layer** |
+| search | semantic (E5) + lexical (BM25), fused with RRF |
+| citations | verbatim, with the file and the page number |
+| updates | only what changed: new, edited, deleted, **moved** |
+| privacy | fully offline once the model is downloaded |
 
-## Замеры на Redmi Note 10 Pro (Snapdragon 732G)
+## Measurements on a Redmi Note 10 Pro (Snapdragon 732G)
 
-| операция | время |
+| operation | time |
 |---|---|
-| загрузка модели | 6.2–6.8 с |
-| эмбеддинг одного фрагмента | **205 мс** |
-| индексация 3 файлов (18 фрагментов) | 47 с |
-| поиск | **311 мс** (из них ~205 мс — эмбеддинг вопроса) |
+| loading the model | 6.2–6.8 s |
+| embedding one chunk | **205 ms** |
+| indexing 3 files (18 chunks) | 47 s |
+| search | **311 ms** (of which ~205 ms is embedding the question) |
 
-Качество на размеченном наборе (12 вопросов, 18 фрагментов):
+Quality on a labelled set (12 questions, 18 chunks):
 
-| метод | R@1 | R@3 | MRR |
+| method | R@1 | R@3 | MRR |
 |---|---|---|---|
 | BM25 | 5/12 | 6/12 | 0.48 |
 | **E5** | **8/12** | 11/12 | **0.80** |
-| гибрид + расширение запроса | 8/12 | 11/12 | 0.78 |
+| hybrid + query expansion | 8/12 | 11/12 | 0.78 |
 
-На этом корпусе чистый E5 оказался не хуже гибрида — BM25 здесь слаб.
-На другом корпусе соотношение может быть обратным, поэтому режим
-выбирается флагом `--mode vector|lexical|hybrid`, а не зашит.
+On this corpus pure E5 turned out no worse than the hybrid — BM25 is
+weak here. On another corpus the ratio may be the other way round, which
+is why the mode is chosen with `--mode vector|lexical|hybrid` instead of
+being hard-wired.
 
-## Устройство
+## How it is built
 
 ```
-core/      ядро на чистом JS — работает в Node, WebView и расширении
-node/      адаптеры Node: обход ФС, PDF, эмбеддер
-web/       интерфейс (общий для браузера, APK и расширения)
-android/   WebView-обёртка + мост к SAF
-extension/ манифест MV3 + service worker
+core/      the core in plain JS — runs in Node, a WebView and an extension
+node/      the Node adapters: filesystem walk, PDF, embedder
+web/       the interface (shared by the browser, the APK and the extension)
+android/   the WebView wrapper plus the SAF bridge
+extension/ the MV3 manifest plus the service worker
 ```
 
-### Почему не взята готовая векторная БД
+### Why no off-the-shelf vector database
 
-Измерено (`node test/bench.mjs`), размерность 384:
+Measured (`node test/bench.mjs`), 384 dimensions:
 
-| фрагментов | поиск перебором | доля от стоимости запроса |
+| chunks | brute-force search | share of a query's cost |
 |---|---|---|
-| 1 000 | 1.0 мс | 0.23% |
-| 20 000 | 19 мс | 4.2% |
-| 50 000 | 47 мс | 9.8% |
+| 1,000 | 1.0 ms | 0.23% |
+| 20,000 | 19 ms | 4.2% |
+| 50,000 | 47 ms | 9.8% |
 
-Эмбеддинг вопроса стоит 205–438 мс, поэтому индекс вроде HNSW ускорял бы
-те несколько процентов, которые и так незаметны. Отвергнуты: Voy (мёртв
-с 2023), Orama (2.2 МБ, всё в памяти), wa-sqlite (OPFS недоступен в
-расширении — это и решило).
+Embedding the question costs 205–438 ms, so an index like HNSW would
+speed up the few percent nobody notices anyway. Rejected: Voy (dead
+since 2023), Orama (2.2 MB, everything in memory), wa-sqlite (OPFS is
+unavailable in an extension — that settled it).
 
-### Почему хэши, а не время изменения
+### Why hashes and not modification time
 
-Android SAF сохраняет mtime исходника при копировании, так что
-отредактированный файл приезжает со старым временем и не попал бы в
-переиндексацию. Хэширование стоит 698 МБ/с — гигабайт документов дешевле
-четырёх фрагментов. Побочная выгода: перемещение файла распознаётся и
-**не требует повторного эмбеддинга**.
+Android SAF preserves the source's mtime when copying, so an edited file
+arrives with the old time and would never make it into reindexing.
+Hashing costs 698 MB/s — a gigabyte of documents is cheaper than four
+chunks. A side benefit: a moved file is recognised and **does not need
+re-embedding**.
 
-### Почему цитаты не могут быть выдуманы
+### Why citations cannot be invented
 
-Модель (когда она есть) возвращает JSON со **ссылками** на фрагменты —
-заголовки порождать можно, текст нет. Валидатор отвергает ссылку на
-несуществующий фрагмент и выход за границы; при любой ошибке — откат к
-обычной выдаче. Галлюцинация в фактах структурно невозможна.
+The model (when there is one) returns JSON with **references** to
+chunks — it may produce headings, but not text. The validator rejects a
+reference to a non-existent chunk and any interval out of bounds; on any
+error it falls back to the raw results. A hallucination in the facts is
+structurally impossible.
 
-## Сборка
+## Builds
 
-| команда | результат | размер |
+| command | result | size |
 |---|---|---|
-| `npm run build:mac:intel` | `dist-mac-intel/` | ~520 МБ |
-| `npm run build:mac:silicon` | `dist-mac-silicon/` | ~520 МБ |
-| `npm run build:win` | `dist-win/` | ~520 МБ |
-| `npm run build:linux` | `dist-linux/` | ~520 МБ |
-| `npm run build:webpage` | `dist-webpage/` | 0.3 МБ |
-| `npm run build:npm` | `dist-npm/` | бинари + запускатель |
-| `npm run build:plugin` | `dist-plugin/` | плагин + скилл + MCP |
-| `npm run build:all` | всё сразу | — |
+| `npm run build:mac:intel` | `dist-mac-intel/` | ~520 MB |
+| `npm run build:mac:silicon` | `dist-mac-silicon/` | ~520 MB |
+| `npm run build:win` | `dist-win/` | ~520 MB |
+| `npm run build:linux` | `dist-linux/` | ~520 MB |
+| `npm run build:webpage` | `dist-webpage/` | 0.3 MB |
+| `npm run build:npm` | `dist-npm/` | binaries + launcher |
+| `npm run build:plugin` | `dist-plugin/` | plugin + skill + MCP |
+| `npm run build:all` | everything at once | — |
 
-Бинарь **самодостаточен**: модель эмбеддингов, Florence-2 и WASM-рантайм
-внутри. Проверяется не на словах:
+The binary is **self-contained**: the embedding model, Florence-2 and
+the WASM runtime are inside. That is not taken on trust:
 
 ```sh
-npm run verify   # прячет models/ и node_modules/, гоняет 5 сценариев
+npm run verify   # hides models/ and node_modules/, runs 5 scenarios
 ```
 
-## Подключение к агентам
+## Connecting to agents
 
-Общий знаменатель всех клиентов — MCP поверх stdio:
+The common denominator of every client is MCP over stdio:
 
 ```sh
 cd dist-plugin
@@ -115,33 +117,44 @@ sh install.sh claude    # Claude Code
 sh install.sh codex     # Codex CLI
 sh install.sh cursor    # Cursor
 sh install.sh vscode    # VS Code Copilot
-sh install.sh print     # команда для любого другого клиента
+sh install.sh print     # the command for any other client
 ```
 
-APK собирается **без Gradle**, прямо на телефоне. `aapt2` и `zipalign`
-существуют только под x86-64, поэтому идут через `qemu-x86_64`.
+The APK is built **without Gradle**, right on the phone. `aapt2` and
+`zipalign` exist only for x86-64, so they run through `qemu-x86_64`.
 
-## Проверка
+## Checks
 
 ```sh
-npm run check   # 326 тестов + строгая проверка типов + e2e
-node test/eval.mjs --dir ~/Документы   # замер качества поиска
+npm run check   # 328 tests + strict type checking + e2e
+node test/eval.mjs --dir ~/Documents   # measuring search quality
 ```
 
-Типы — JSDoc + `tsc --checkJs` со `strict` и `noUncheckedIndexedAccess`.
-Без шага сборки: файлы грузятся в WebView и расширении как есть.
+Types come from JSDoc plus `tsc --checkJs` with `strict` and
+`noUncheckedIndexedAccess`. No build step: the files load into the
+WebView and the extension as they are.
 
-## Чего пока нет
+## Not there yet
 
-- **OCR в вебе, APK и расширении.** На десктопе распознавание работает
-  (`tesseract`, проверено на скане: «Франшиза составляет 300 евро» символ
-  в символ). В браузере формат распознаётся и честно сообщается, что
-  нужен OCR, — вместо молчаливой индексации пустого документа.
-- **Генерация связного ответа.** Сейчас выдаются цитаты. Структурирование
-  через LLM реализовано и покрыто валидатором, но не проверено вживую:
-  `minis-model-use` показывает 0 доступных моделей.
-- **Модель внутри APK.** Пока тянется с CDN при первом запуске.
+- **OCR in the web, the APK and the extension.** On the desktop
+  recognition works (`tesseract`, verified on a scan: "Франшиза
+  составляет 300 евро" character for character). In the browser the
+  format is recognised and the need for OCR is stated honestly — instead
+  of silently indexing an empty document.
+- **A coherent generated answer.** Citations are what comes out today.
+  Structuring through an LLM is implemented and covered by the
+  validator, but not verified live: `minis-model-use` reports 0
+  available models.
+- **The model inside the APK.** For now it is fetched from a CDN on
+  first launch.
 
-## Лицензия
+## Language
+
+The project is written in English: code, comments, documentation and
+commit messages. The Russian text that remains is deliberate — it is the
+test data and the measured OCR samples, which is what proves the
+multilingual path works.
+
+## Licence
 
 MIT

@@ -1,20 +1,23 @@
-// Персистентность поверх IndexedDB — единственного хранилища, доступного
-// ОДИНАКОВО в Android WebView, в service worker MV3-расширения и (через
-// полифил) в Node. OPFS отпал именно потому, что в расширении его нет.
+// Persistence on top of IndexedDB — the only storage available THE
+// SAME WAY in an Android WebView, in an MV3 extension's service worker
+// and (through a polyfill) in Node. OPFS was ruled out precisely
+// because an extension does not have it.
 //
-// ОДНА база, несколько store — не несколько баз: IndexedDB не умеет
-// транзакцию поверх двух баз, поэтому «снимок записан» и «чанки обновлены»
-// не были бы атомарны. Убитый в фоне WebView (на Android — норма) оставил бы
-// снимок, утверждающий, что файлы проиндексированы, при отсутствии чанков.
+// ONE database with several stores — not several databases: IndexedDB
+// cannot run a transaction across two databases, so "the snapshot is
+// written" and "the chunks are updated" would not be atomic. A WebView
+// killed in the background (routine on Android) would leave a snapshot
+// claiming the files are indexed while there are no chunks.
 //
-// Схема:
-//   files     — путь -> хэш, размер, формат, версия парсера, число чанков
-//   chunks    — текст фрагмента + координаты для цитаты (индекс byPath)
-//   snapshots — история состояния дерева по таймстемпу (см. snapshots-db.mjs)
-//   meta      — матрица векторов одной записью
+// The schema:
+//   files     — path -> hash, size, format, parser version, chunk count
+//   chunks    — the chunk's text plus the citation coordinates (byPath index)
+//   snapshots — the tree's state history by timestamp (see snapshots-db.mjs)
+//   meta      — the vector matrix in a single record
 //
-// Матрица пишется ОДНОЙ записью, а не по вектору на строку: 5000 отдельных
-// put() в IndexedDB на телефоне — это секунды, один ArrayBuffer — миллисекунды.
+// The matrix is written as ONE record rather than a row per vector:
+// 5000 separate put() calls to IndexedDB on a phone cost seconds, one
+// ArrayBuffer milliseconds.
 
 import { SnapshotLog } from './snapshots-db.mjs';
 
@@ -48,9 +51,10 @@ export function openDB(factory, name = DB_NAME) {
   });
 }
 
-// IDBRequest завершается onsuccess, IDBTransaction — oncomplete.
-// Ожидание транзакции через promisify висело бы вечно (дефект найден
-// тестом в snapshots-db.mjs и исправлен здесь превентивно).
+// An IDBRequest finishes with onsuccess, an IDBTransaction with
+// oncomplete. Waiting for a transaction through promisify would hang
+// forever (the defect was found by a test in snapshots-db.mjs and fixed
+// here pre-emptively).
 /**
  * @template T
  * @param {IDBRequest<T>} req
@@ -70,7 +74,7 @@ const txDone = (tx) =>
   new Promise((res, rej) => {
     tx.oncomplete = () => res();
     tx.onerror = () => rej(tx.error);
-    tx.onabort = () => rej(tx.error || new Error('транзакция отменена'));
+    tx.onabort = () => rej(tx.error || new Error('transaction aborted'));
   });
 
 export class Store {
@@ -99,7 +103,7 @@ export class Store {
   }
 
   /**
-   * Все известные файлы.
+   * Every known file.
    * @returns {Promise<Map<string, import('../types/index.js').FileEntry>>}
    */
   async allFiles() {
@@ -123,10 +127,11 @@ export class Store {
   }
 
   /**
-   * Удаляет файл и ВСЕ его чанки одной транзакцией.
-   * Частичное удаление оставило бы цитаты из несуществующего документа.
+   * Deletes a file and ALL of its chunks in one transaction.
+   * A partial deletion would leave citations from a document that no
+   * longer exists.
    * @param {string} path
-   * @returns {Promise<number>} сколько чанков удалено
+   * @returns {Promise<number>} how many chunks were deleted
    */
   async deleteFile(path) {
     const tx = this._tx(['files', 'chunks'], 'readwrite');
@@ -141,10 +146,10 @@ export class Store {
   }
 
   /**
-   * Переименование без переэмбеддинга: у чанков меняется только путь.
+   * A rename with no re-embedding: only the chunks' path changes.
    * @param {string} from
    * @param {string} to
-   * @returns {Promise<number>} сколько чанков перепривязано
+   * @returns {Promise<number>} how many chunks were re-bound
    */
   async renameFile(from, to) {
     const tx = this._tx(['files', 'chunks'], 'readwrite');
@@ -209,7 +214,7 @@ export class Store {
   }
 
   /**
-   * Матрица векторов — одной записью.
+   * The vector matrix — in a single record.
    * @param {import('../types/index.js').SerializedVectors} serialized
    * @returns {Promise<void>}
    */
@@ -221,10 +226,10 @@ export class Store {
 
   /** @returns {Promise<import('../types/index.js').SerializedVectors | null>} */
   /**
-   * Произвольная запись в meta — используется для истории поисков.
+   * An arbitrary record in meta — used for the search history.
    *
-   * В бинаре история пишется файлами в searches/, но в браузере папка
-   * доступна ТОЛЬКО НА ЧТЕНИЕ, поэтому история живёт здесь.
+   * In the binary the history is written as files into searches/, but
+   * in the browser the folder is READ-ONLY, so the history lives here.
    *
    * @param {string} key
    * @param {unknown} value
@@ -237,10 +242,10 @@ export class Store {
   }
 
   /**
-   * Все записи meta с указанным префиксом, по убыванию ключа.
+   * Every meta record with the given prefix, by descending key.
    *
-   * Ключи истории содержат метку времени, поэтому обратный
-   * лексикографический порядок = от новых к старым.
+   * History keys contain a timestamp, so reverse lexicographic order
+   * equals newest to oldest.
    *
    * @param {string} prefix
    * @param {number} [limit]

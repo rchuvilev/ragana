@@ -8,75 +8,75 @@ const POLICY = `Договор страхования номер 77-АБ.
 Сервисная служба работает круглосуточно. Телефон указан на обороте полиса, т.е. на второй странице.
 Страховое покрытие не распространяется на случаи управления транспортным средством в состоянии алкогольного опьянения.`;
 
-test('границы предложений покрывают текст БЕЗ пропусков и пересечений', () => {
+test('sentence boundaries cover the text WITHOUT gaps or overlaps', () => {
   const s = sentences(POLICY);
-  assert.ok(s.length > 1, 'текст разбит');
-  assert.equal(s[0]?.[0], 0, 'начинается с нуля');
-  assert.equal(s[s.length - 1]?.[1], POLICY.length, 'кончается длиной текста');
+  assert.ok(s.length > 1, 'the text is split');
+  assert.equal(s[0]?.[0], 0, 'it starts at zero');
+  assert.equal(s[s.length - 1]?.[1], POLICY.length, 'it ends at the text length');
   for (let i = 1; i < s.length; i++) {
-    assert.equal(s[i - 1]?.[1], s[i]?.[0], `разрыв/нахлёст на границе ${i}`);
+    assert.equal(s[i - 1]?.[1], s[i]?.[0], `a gap/overlap at boundary ${i}`);
   }
 });
 
 test('🔴 "т.е." НЕ считается концом предложения', () => {
   const t = 'Телефон на обороте, т.е. на второй странице. Далее новый текст.';
   const s = sentences(t);
-  assert.equal(s.length, 2, `ожидалось 2 предложения, получено ${s.length}`);
+  assert.equal(s.length, 2, `expected 2 sentences, got ${s.length}`);
   const first = s[0];
-  assert.ok(first && t.slice(first[0], first[1]).includes('т.е.'), 'сокращение внутри');
+  assert.ok(first && t.slice(first[0], first[1]).includes('т.е.'), 'the abbreviation is inside');
 });
 
-test('пустая строка — граница абзаца', () => {
+test('a blank line is a paragraph boundary', () => {
   const s = sentences('Первый абзац\n\nВторой абзац');
   assert.equal(s.length, 2);
 });
 
-test('одиночный перевод строки границей НЕ считается', () => {
+test('a single newline does NOT count as a boundary', () => {
   const s = sentences('строка один\nстрока два без точки');
   assert.equal(s.length, 1);
 });
 
-test('серия знаков "?!.." не плодит пустые предложения', () => {
+test('a run of marks "?!.." does not spawn empty sentences', () => {
   const s = sentences('Правда?! Да.');
   assert.equal(s.length, 2);
-  assert.ok(s.every(([a, b]) => b > a), 'нет пустых диапазонов');
+  assert.ok(s.every(([a, b]) => b > a), 'no empty ranges');
 });
 
-test('пустой текст и пробелы не ломают', () => {
+test('empty text and whitespace do not break it', () => {
   assert.deepEqual(sentences(''), []);
   assert.equal(chunkText('').length, 0);
-  assert.equal(chunkText('   \n\n  ').length, 0, 'только пробелы -> нет чанков');
+  assert.equal(chunkText('   \n\n  ').length, 0, 'whitespace only -> no chunks');
 });
 
-test('🟢 ИНВАРИАНТ: text === source.slice(start,end) для КАЖДОГО чанка', () => {
+test('🟢 THE INVARIANT: text === source.slice(start,end) for EVERY chunk', () => {
   const chunks = chunkText(POLICY, { path: 'polis.txt', target: 200, overlap: 50 });
-  assert.ok(chunks.length > 1, 'получилось несколько чанков');
-  assert.deepEqual(verifyOffsets(POLICY, chunks), [], 'координаты точны');
+  assert.ok(chunks.length > 1, 'several chunks came out');
+  assert.deepEqual(verifyOffsets(POLICY, chunks), [], 'the coordinates are exact');
 });
 
-test('инвариант держится при разных размерах', () => {
+test('the invariant holds at different sizes', () => {
   for (const target of [80, 150, 400, 2000]) {
     const chunks = chunkText(POLICY, { path: 'p', target, overlap: Math.floor(target / 4) });
-    assert.deepEqual(verifyOffsets(POLICY, chunks), [], `сломалось при target=${target}`);
+    assert.deepEqual(verifyOffsets(POLICY, chunks), [], `broke at target=${target}`);
   }
 });
 
-test('чанки не пустые и не из одних пробелов', () => {
+test('the chunks are neither empty nor whitespace only', () => {
   const chunks = chunkText(POLICY, { target: 120, overlap: 30 });
   for (const c of chunks) {
-    assert.ok(c.text.trim().length > 0, `пустой чанк ${c.id}`);
-    assert.equal(c.text, c.text.trim(), 'текст обрезан по краям');
+    assert.ok(c.text.trim().length > 0, `an empty chunk ${c.id}`);
+    assert.equal(c.text, c.text.trim(), 'the text is trimmed at the edges');
   }
 });
 
-test('ord последовательный, id уникальны', () => {
+test('ord is sequential, the ids are unique', () => {
   const chunks = chunkText(POLICY, { path: 'doc.txt', target: 150, overlap: 40 });
-  chunks.forEach((c, i) => assert.equal(c.ord, i, 'ord по порядку'));
-  assert.equal(new Set(chunks.map((c) => c.id)).size, chunks.length, 'id уникальны');
-  assert.ok(chunks[0]?.id.startsWith('doc.txt#'), 'id содержит путь');
+  chunks.forEach((c, i) => assert.equal(c.ord, i, 'ord is in order'));
+  assert.equal(new Set(chunks.map((c) => c.id)).size, chunks.length, 'the ids are unique');
+  assert.ok(chunks[0]?.id.startsWith('doc.txt#'), 'the id contains the path');
 });
 
-test('🔴 перекрытие РЕАЛЬНО есть: соседние чанки делят текст', () => {
+test('🔴 the overlap is REALLY there: neighbouring chunks share text', () => {
   const chunks = chunkText(POLICY, { target: 200, overlap: 80 });
   assert.ok(chunks.length >= 2);
   let overlapping = 0;
@@ -84,72 +84,72 @@ test('🔴 перекрытие РЕАЛЬНО есть: соседние чан
     const prev = chunks[i - 1], cur = chunks[i];
     if (prev && cur && cur.start < prev.end) overlapping++;
   }
-  // позитивный контроль: без перекрытия этот счётчик был бы 0
-  assert.ok(overlapping > 0, 'перекрытия нет ни на одной границе');
+  // a positive control: without overlap this counter would be 0
+  assert.ok(overlapping > 0, 'there is no overlap at any boundary');
 });
 
-test('без перекрытия чанки идут встык (контроль к предыдущему тесту)', () => {
+test('without overlap the chunks butt together (a control for the previous test)', () => {
   const chunks = chunkText(POLICY, { target: 200, overlap: 0 });
   for (let i = 1; i < chunks.length; i++) {
     const prev = chunks[i - 1], cur = chunks[i];
-    assert.ok(prev && cur && cur.start >= prev.start, 'порядок сохранён');
+    assert.ok(prev && cur && cur.start >= prev.start, 'the order is preserved');
   }
 });
 
-test('очень длинное предложение не вешает цикл', () => {
+test('a very long sentence does not hang the loop', () => {
   const long = 'слово '.repeat(5000) + '.';
   const chunks = chunkText(long, { target: 300, overlap: 100 });
   assert.ok(chunks.length >= 1);
   assert.deepEqual(verifyOffsets(long, chunks), []);
 });
 
-test('текст без знаков препинания даёт один чанк', () => {
+test('text with no punctuation gives one chunk', () => {
   const t = 'просто текст без точек и переводов строки';
   const chunks = chunkText(t, { target: 1000, overlap: 100 });
   assert.equal(chunks.length, 1);
   assert.equal(chunks[0]?.text, t);
 });
 
-test('перекрытие >= target — явная ошибка', () => {
-  assert.throws(() => chunkText(POLICY, { target: 100, overlap: 100 }), /перекрытие/);
+test('an overlap >= target is an explicit error', () => {
+  assert.throws(() => chunkText(POLICY, { target: 100, overlap: 100 }), /overlap/);
 });
 
-test('pageAt проставляет страницу', () => {
+test('pageAt fills in the page', () => {
   const chunks = chunkText(POLICY, { target: 150, overlap: 30, pageAt: (o) => (o < 150 ? 1 : 2) });
   assert.equal(chunks[0]?.page, 1);
-  assert.ok(chunks.some((c) => c.page === 2), 'вторая страница встречается');
+  assert.ok(chunks.some((c) => c.page === 2), 'the second page occurs');
 });
 
-test('без pageAt поле page отсутствует', () => {
+test('without pageAt the page field is absent', () => {
   const chunks = chunkText(POLICY, { target: 150, overlap: 30 });
   assert.equal(chunks[0]?.page, undefined);
 });
 
-test('verifyOffsets ЛОВИТ подделку (позитивный контроль проверки)', () => {
+test('verifyOffsets CATCHES a forgery (a positive control of the check)', () => {
   const chunks = chunkText(POLICY, { path: 'p', target: 200, overlap: 50 });
-  assert.deepEqual(verifyOffsets(POLICY, chunks), [], 'исходно чисто');
+  assert.deepEqual(verifyOffsets(POLICY, chunks), [], 'clean to begin with');
   const broken = chunks.map((c, i) => (i === 0 ? { ...c, start: c.start + 3 } : c));
   const bad = verifyOffsets(POLICY, broken);
-  assert.equal(bad.length, 1, 'сдвиг на 3 символа обязан быть пойман');
+  assert.equal(bad.length, 1, 'a shift of 3 characters has to be caught');
 });
 
-test('весь текст покрыт объединением чанков', () => {
+test('the whole text is covered by the union of the chunks', () => {
   const chunks = chunkText(POLICY, { target: 200, overlap: 50 });
   const covered = new Array(POLICY.length).fill(false);
   for (const c of chunks) for (let i = c.start; i < c.end; i++) covered[i] = true;
-  // непокрытыми могут остаться только пробельные символы между чанками
+  // only whitespace characters between chunks may stay uncovered
   const missed = [];
   for (let i = 0; i < POLICY.length; i++) {
     if (!covered[i] && !/\s/.test(POLICY[i] ?? '')) missed.push(i);
   }
-  assert.deepEqual(missed, [], `не покрыты значимые символы: ${missed.slice(0, 5)}`);
+  assert.deepEqual(missed, [], `significant characters are not covered: ${missed.slice(0, 5)}`);
 });
 
-test('🔴 чанки НЕ ДУБЛИРУЮТСЯ (баг отката перекрытия)', () => {
-  // На реальном файле 4 из 22 чанков оказались байт-в-байт одинаковыми:
-  // откат на overlap возвращал i на позицию предыдущего чанка, и
-  // следующая итерация набирала РОВНО ТОТ ЖЕ диапазон. В выдаче такие
-  // близнецы занимали по два места из пяти с одинаковой оценкой.
+test('🔴 the chunks are NOT DUPLICATED (the overlap step-back bug)', () => {
+  // On a real file 4 of 22 chunks turned out byte-for-byte identical:
+  // the step back by overlap returned i to the previous chunk's position,
+  // and the next iteration collected EXACTLY THE SAME range. In the
+  // results such twins took two of five places with the same score.
   const texts = [POLICY, 'Раз. Два. Три. Четыре. Пять. Шесть. Семь. Восемь.'];
   for (const src of texts) {
     for (const target of [80, 120, 200, 500, 900]) {
@@ -158,51 +158,51 @@ test('🔴 чанки НЕ ДУБЛИРУЮТСЯ (баг отката пере�
         const chunks = chunkText(src, { path: 'd', target, overlap });
         const uniqueText = new Set(chunks.map((c) => c.text));
         assert.equal(uniqueText.size, chunks.length,
-          `дубликаты при target=${target} overlap=${overlap}`);
+          `duplicates at target=${target} overlap=${overlap}`);
         const uniqueSpan = new Set(chunks.map((c) => `${c.start}:${c.end}`));
         assert.equal(uniqueSpan.size, chunks.length,
-          `повтор диапазона при target=${target} overlap=${overlap}`);
+          `a repeated range at target=${target} overlap=${overlap}`);
       }
     }
   }
 });
 
-test('короткий документ делится, а не остаётся одним чанком', () => {
-  // при target=900 текст в 496 символов становился ОДНИМ чанком, и поиск
-  // не мог отличить один абзац от другого внутри того же документа
+test('a short document is split instead of staying one chunk', () => {
+  // at target=900 a text of 496 characters became ONE chunk, and search
+  // could not tell one paragraph from another inside the same document
   const chunks = chunkText(POLICY, { path: 'd', target: 900, overlap: 150 });
-  assert.ok(chunks.length >= 3, `получилось всего ${chunks.length} чанков`);
-  assert.deepEqual(verifyOffsets(POLICY, chunks), [], 'координаты целы');
+  assert.ok(chunks.length >= 3, `only ${chunks.length} chunks came out`);
+  assert.deepEqual(verifyOffsets(POLICY, chunks), [], 'the coordinates are intact');
 });
 
-test('🔴 файл БЕЗ границ предложений не даёт один гигантский чанк', () => {
-  // Настоящий случай: styles.txt в 3.7 МБ одной строкой, ни точки, ни
-  // перевода строки. Чанк выходил ровно один, на весь файл, и токенизатор
-  // падал с «Maximum call stack size exceeded» ДО всякого усечения,
-  // убивая всю индексацию.
-  // Содержимое РАЗНОРОДНОЕ: на однородном сработала бы защита от
-  // дубликатов, и тест проверял бы не то.
+test('🔴 a file WITHOUT sentence boundaries does not give one giant chunk', () => {
+  // A real case: a 3.7 MB styles.txt on a single line, without a full
+  // stop or a newline. Exactly one chunk came out, covering the whole
+  // file, and the tokenizer crashed with "Maximum call stack size
+  // exceeded" BEFORE any truncation, killing the entire indexing run.
+  // The content is VARIED: on uniform content the duplicate guard would
+  // fire and the test would be checking the wrong thing.
   let text = '';
   for (let i = 0; i < 50000; i++) text += String.fromCharCode(97 + (i % 26));
   const chunks = chunkText(text, { path: 'min.css', target: 900, overlap: 150 });
-  assert.ok(chunks.length > 50, `чанков должно быть много, а вышло ${chunks.length}`);
+  assert.ok(chunks.length > 50, `there should be many chunks, got ${chunks.length}`);
   for (const c of chunks) {
-    assert.ok(c.text.length <= 900, `чанк ${c.id} длиной ${c.text.length} > 900`);
+    assert.ok(c.text.length <= 900, `chunk ${c.id} is ${c.text.length} long > 900`);
   }
-  // координаты остаются точными — иначе цитата покажет не тот текст
+  // the coordinates stay exact — otherwise a citation shows the wrong text
   assert.deepEqual(verifyOffsets(text, chunks), []);
 });
 
-test('принудительный разрез не рвёт слова и суррогатные пары', () => {
+test('a forced cut does not tear words or surrogate pairs', () => {
   const word = 'длинноеслово ';
-  const text = word.repeat(300);           // пробелы есть, слова целые
+  const text = word.repeat(300);           // there are spaces, the words are whole
   for (const c of chunkText(text, { target: 900, overlap: 150 })) {
-    assert.ok(!c.text.startsWith('о '), `слово разорвано: ${c.text.slice(0, 20)}`);
+    assert.ok(!c.text.startsWith('о '), `a word was torn: ${c.text.slice(0, 20)}`);
   }
-  // эмодзи — суррогатная пара: половинка символа в чанке недопустима
+  // an emoji is a surrogate pair: half a character in a chunk is unacceptable
   const emoji = '🙂'.repeat(2000);
   for (const c of chunkText(emoji, { target: 900, overlap: 150 })) {
-    assert.ok(!/[\uD800-\uDBFF]$/.test(c.text), 'чанк кончается половиной пары');
-    assert.ok(!/^[\uDC00-\uDFFF]/.test(c.text), 'чанк начинается половиной пары');
+    assert.ok(!/[\uD800-\uDBFF]$/.test(c.text), 'the chunk ends with half a pair');
+    assert.ok(!/^[\uDC00-\uDFFF]/.test(c.text), 'the chunk starts with half a pair');
   }
 });

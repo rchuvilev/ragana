@@ -4,33 +4,33 @@ import { sqliteKv } from '../src/sqlite-kv.ts';
 import { EmbedCache, withEmbedCache } from '../core/embed-cache.mjs';
 import { Cooc } from '../core/cooc.mjs';
 
-// ТРЕТЬЯ реализация KvStore (наряду с memoryKv и indexedDbKv) проверяется
-// ТЕМ ЖЕ контрактом. Иначе расхождение обнаружилось бы в бою: логика
-// cooc и embed-cache написана один раз и опирается на этот контракт.
-
+// The THIRD KvStore implementation (alongside memoryKv and indexedDbKv)
+// is checked by THE SAME contract. Otherwise a divergence would be found
+// in production: the cooc and embed-cache logic is written once and
+// rests on this contract.
 const kv = () => sqliteKv(new Database(':memory:'));
 const bytes = (s: string) => new TextEncoder().encode(s);
 const str = (b: Uint8Array | null) => new TextDecoder().decode(b ?? new Uint8Array());
 
-test('[sqlite] запись и чтение', async () => {
+test('[sqlite] write and read', async () => {
   const s = kv();
   expect(await s.get('нет')).toBeNull();
   await s.set('a', bytes('значение'));
   expect(str(await s.get('a'))).toBe('значение');
 });
 
-test('[sqlite] перезапись и удаление', async () => {
+test('[sqlite] overwrite and delete', async () => {
   const s = kv();
   await s.set('a', bytes('первое'));
   await s.set('a', bytes('второе'));
   expect(str(await s.get('a'))).toBe('второе');
   await s.delete('a');
   expect(await s.get('a')).toBeNull();
-  // Удаление несуществующего не должно падать
+  // Deleting something that does not exist must not crash
   await s.delete('нет-такого');
 });
 
-test('[sqlite] обход по префиксу', async () => {
+test('[sqlite] scanning by prefix', async () => {
   const s = kv();
   await s.set('p:1', bytes('1'));
   await s.set('p:2', bytes('2'));
@@ -41,7 +41,7 @@ test('[sqlite] обход по префиксу', async () => {
   expect(found.sort()).toEqual(['p:1', 'p:2']);
 });
 
-test('[sqlite] 🔴 префикс НЕ захватывает чужие ключи', async () => {
+test('[sqlite] 🔴 a prefix does NOT capture foreign keys', async () => {
   const s = kv();
   await s.set('ab', bytes('1'));
   await s.set('abc', bytes('2'));
@@ -52,10 +52,10 @@ test('[sqlite] 🔴 префикс НЕ захватывает чужие клю
   expect(keys.sort()).toEqual(['ab', 'abc']);
 });
 
-test('[sqlite] 🔴 спецсимволы LIKE экранируются', async () => {
-  // Без ESCAPE префикс «a%» совпал бы со ВСЕМ, начинающимся на «a»,
-  // потому что % в LIKE — подстановочный знак. Тихая ошибка: обход
-  // возвращал бы лишнее, и кэш отдавал бы чужие векторы.
+test('[sqlite] 🔴 LIKE special characters are escaped', async () => {
+  // Without ESCAPE the prefix "a%" would match EVERYTHING starting with
+  // "a", because % is a wildcard in LIKE. A silent bug: the scan would
+  // return extra rows and the cache would hand back foreign vectors.
   const s = kv();
   await s.set('a%x', bytes('1'));
   await s.set('abc', bytes('2'));
@@ -70,7 +70,7 @@ test('[sqlite] 🔴 спецсимволы LIKE экранируются', async
   expect(under).toEqual(['a_y']);
 });
 
-test('[sqlite] подсчёт и очистка по префиксу', async () => {
+test('[sqlite] counting and clearing by prefix', async () => {
   const s = kv();
   await s.set('p:1', bytes('a'));
   await s.set('p:2', bytes('b'));
@@ -86,7 +86,7 @@ test('[sqlite] подсчёт и очистка по префиксу', async ()
   expect(await s.count()).toBe(0);
 });
 
-test('🟢 [sqlite] кэш эмбеддингов работает на этой реализации', async () => {
+test('🟢 [sqlite] the embedding cache works on this implementation', async () => {
   const cache = new EmbedCache(kv(), 'e5', 4);
   const v = Float32Array.from([0.1, -0.5, 0.75, 1]);
   await cache.put('текст', v);
@@ -97,7 +97,7 @@ test('🟢 [sqlite] кэш эмбеддингов работает на этой
   }
 });
 
-test('🟢 [sqlite] withEmbedCache зовёт модель только для промахов', async () => {
+test('🟢 [sqlite] withEmbedCache calls the model only for misses', async () => {
   const cache = new EmbedCache(kv(), 'e5', 4);
   const seen: string[][] = [];
   const w = withEmbedCache({
@@ -114,7 +114,7 @@ test('🟢 [sqlite] withEmbedCache зовёт модель только для �
   expect(out.map((x) => x[0])).toEqual([97, 99, 98]);
 });
 
-test('🟢 [sqlite] словарь совместной встречаемости работает', async () => {
+test('🟢 [sqlite] the co-occurrence vocabulary works', async () => {
   const c = new Cooc(kv());
   for (let i = 0; i < 5; i++) {
     c.add('Ипотека оформляется по ставке банка с досрочным погашением');
@@ -126,6 +126,6 @@ test('🟢 [sqlite] словарь совместной встречаемост
 
   const rel = (await c.related('ипотека', 10)).map((r) => r.term);
   expect(rel.some((t) => t.startsWith('ставк'))).toBe(true);
-  // контроль: чужой контекст не подмешивается
+  // a control: the other context does not bleed in
   expect(rel.some((t) => t.startsWith('гарант'))).toBe(false);
 });

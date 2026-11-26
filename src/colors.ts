@@ -1,20 +1,20 @@
-// Цвета терминала.
+// Terminal colours.
 //
-// Вынесено из main.ts, tui.ts и scripts/common.ts, где один и тот же
-// набор был скопирован трижды: расхождение в палитре между командой и
-// интерфейсом выглядело бы как случайная непоследовательность.
+// Extracted from main.ts, tui.ts and scripts/common.ts, where the same
+// set had been copied three times: a palette that drifted between the
+// command and the interface would read as random inconsistency.
 //
-// Коды ANSI, а не библиотека: это десять строк, и тянуть зависимость в
-// бинарь ради них незачем.
+// ANSI codes rather than a library: this is ten lines, and pulling a
+// dependency into the binary for them would be pointless.
 
 const wrap = (code: string) => (s: string): string => `\x1b[${code}m${s}\x1b[0m`;
 
 export const C = {
-  /** Жирный — заголовки и ключевые значения. */
+  /** Bold — headings and key values. */
   b: wrap('1'),
-  /** Приглушённый — второстепенное: пути, тайминги, подсказки. */
+  /** Dim — secondary things: paths, timings, hints. */
   dim: wrap('2'),
-  /** Инверсия — клавиши меню. */
+  /** Inverse — menu keys. */
   inv: wrap('7'),
   g: wrap('32'),
   y: wrap('33'),
@@ -22,17 +22,17 @@ export const C = {
   c: wrap('36'),
 };
 
-/** Отключает раскраску: нужно при выводе в файл или пайп. */
+/** Turns colouring off: needed when writing to a file or a pipe. */
 export function plain(): typeof C {
   const asis = (s: string): string => s;
   return { b: asis, dim: asis, inv: asis, g: asis, y: asis, r: asis, c: asis };
 }
 
 /**
- * Палитра по окружению.
+ * Palette chosen by environment.
  *
- * Вне TTY управляющие последовательности превратили бы вывод в мусор —
- * особенно в --json, который должен парситься.
+ * Outside a TTY the escape sequences would turn the output into
+ * garbage — especially for --json, which has to parse.
  */
 export function colors(force?: boolean): typeof C {
   if (force === true) return C;

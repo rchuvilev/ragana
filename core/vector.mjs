@@ -1,17 +1,18 @@
-// Векторный поиск: плоский перебор по Float32Array.
+// Vector search: a flat scan over a Float32Array.
 //
-// Почему не HNSW: эмбеддинг ОДНОГО запроса стоит ~438 мс на Snapdragon 732G
-// (замер 2026-11-22, multilingual-e5-small, ONNX/WASM). Перебор 5000 векторов
-// по 384 измерения — это 1.9М FMA, единицы миллисекунд. Индекс ускоряет те
-// 2% времени, которые и так не видны, а стоит зависимости с WASM, которая
-// ломается в MV3-расширении. Меряется в bench(), а не предполагается.
+// Why not HNSW: embedding ONE query costs ~438 ms on a Snapdragon 732G
+// (measured 2026-11-22, multilingual-e5-small, ONNX/WASM). Scanning
+// 5000 vectors of 384 dimensions is 1.9M FMAs, single milliseconds. An
+// index speeds up the 2% of the time nobody notices anyway, and costs a
+// WASM dependency that breaks in an MV3 extension. This is measured in
+// bench(), not assumed.
 
-/** Размерность по умолчанию: multilingual-e5-small. */
+/** Default dimensionality: multilingual-e5-small. */
 export const DIM = 384;
 
 /**
- * Косинусное сходство для ПРЕДНОРМИРОВАННЫХ векторов = скалярное произведение.
- * Нормализация делается один раз при вставке, а не на каждом сравнении.
+ * Cosine similarity for PRE-NORMALISED vectors = the dot product.
+ * Normalisation happens once on insert, not on every comparison.
  */
 /**
  * @param {Float32Array} a
@@ -27,7 +28,7 @@ export function dot(a, b, offB = 0, dim = a.length) {
 }
 
 /**
- * Нормализует вектор на месте. Возвращает его же.
+ * Normalises a vector in place. Returns the same vector.
  * @param {Float32Array} v
  * @returns {Float32Array}
  */
@@ -40,11 +41,11 @@ export function normalize(v) {
 }
 
 /**
- * Хранилище векторов в одном непрерывном Float32Array.
+ * Vector storage in one contiguous Float32Array.
  *
- * Одна большая типизированная матрица, а не массив массивов: это
- * последовательный доступ к памяти и отсутствие 5000 мелких объектов,
- * которые иначе давили бы на сборщик мусора.
+ * One big typed matrix rather than an array of arrays: that means
+ * sequential memory access and no 5000 small objects to press on the
+ * garbage collector.
  */
 export class VectorStore {
   /**
@@ -64,7 +65,7 @@ export class VectorStore {
   }
 
   /**
-   * Удваивает ёмкость, сохраняя уже записанное.
+   * Doubles the capacity, preserving what is already written.
    * @param {number} minCapacity
    */
   _grow(minCapacity) {
@@ -76,14 +77,14 @@ export class VectorStore {
   }
 
   /**
-   * Добавляет вектор (копируется и нормализуется). Возвращает индекс.
+   * Adds a vector (copied and normalised). Returns its index.
    * @param {string} id
    * @param {Float32Array | number[]} vec
    * @returns {number}
    */
   add(id, vec) {
     if (vec.length !== this.dim) {
-      throw new Error(`размерность ${vec.length} != ${this.dim}`);
+      throw new Error(`dimensionality ${vec.length} != ${this.dim}`);
     }
     if (this.size + 1 > this.capacity) this._grow(this.size + 1);
     const off = this.size * this.dim;
@@ -94,14 +95,14 @@ export class VectorStore {
   }
 
   /**
-   * Удаляет все векторы, чей id удовлетворяет предикату.
+   * Removes every vector whose id satisfies the predicate.
    *
-   * Сжатие на месте: живые строки сдвигаются к началу. Нужно для
-   * «исключения удалённых файлов» — без этого индекс только растёт
-   * и начинает цитировать документы, которых уже нет на диске.
+   * Compaction in place: the live rows shift towards the beginning.
+   * Needed for "excluding deleted files" — without it the index only
+   * grows and starts citing documents that are no longer on disk.
    *
    * @param {(id: string) => boolean} pred
-   * @returns {number} сколько удалено
+   * @returns {number} how many were removed
    */
   removeWhere(pred) {
     let write = 0;
@@ -127,10 +128,10 @@ export class VectorStore {
   }
 
   /**
-   * Top-k по косинусному сходству. Запрос нормализуется (не на месте).
+   * Top-k by cosine similarity. The query is normalised (not in place).
    *
-   * Вставка в маленький отсортированный массив вместо сортировки всего:
-   * при k=5 и n=5000 это 5000 сравнений вместо n·log n.
+   * Insertion into a small sorted array instead of sorting everything:
+   * with k=5 and n=5000 that is 5000 comparisons instead of n·log n.
    *
    * @param {Float32Array | number[]} query
    * @param {number} [k]
@@ -157,7 +158,7 @@ export class VectorStore {
   }
 
   /**
-   * Плоская выгрузка для IndexedDB: один ArrayBuffer + список id.
+   * A flat dump for IndexedDB: one ArrayBuffer plus a list of ids.
    * @returns {import('../types/index.js').SerializedVectors}
    */
   serialize() {

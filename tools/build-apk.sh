@@ -1,13 +1,14 @@
 #!/bin/sh
-# Сборка APK БЕЗ Gradle, прямо на телефоне.
+# Building the APK WITHOUT Gradle, right on the phone.
 #
-# 🔴 КЛЮЧЕВОЙ ФАКТ: aapt2 и zipalign существуют ТОЛЬКО под x86-64.
-# `file aapt2` -> ELF x86-64, хотя устройство aarch64. Google Maven НЕ
-# публикует aapt2 под linux-aarch64 (проверено 8.2.0/8.1.0/7.4.2 -> 404).
-# Поэтому они запускаются через qemu-x86_64 с минимальным glibc-корнем
-# в /opt/x86root. Java-инструменты (d8, apksigner) кроссплатформенны.
+# 🔴 THE KEY FACT: aapt2 and zipalign exist ONLY for x86-64.
+# `file aapt2` -> ELF x86-64, even though the device is aarch64. Google
+# Maven does NOT publish aapt2 for linux-aarch64 (checked for
+# 8.2.0/8.1.0/7.4.2 -> 404). So they run through qemu-x86_64 with a
+# minimal glibc root in /opt/x86root. The Java tools (d8, apksigner) are
+# cross-platform.
 #
-# Цепочка: aapt2 compile -> aapt2 link -> javac -> d8 -> zip -> zipalign -> apksigner
+# The chain: aapt2 compile -> aapt2 link -> javac -> d8 -> zip -> zipalign -> apksigner
 set -e
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,24 +23,24 @@ QEMU="qemu-x86_64 -L $X86ROOT"
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 
-[ -f "$PLATFORM" ] || { echo "нет android.jar: $PLATFORM"; exit 1; }
+[ -f "$PLATFORM" ] || { echo "no android.jar: $PLATFORM"; exit 1; }
 
 rm -rf "$OUT"
 mkdir -p "$OUT/res" "$OUT/classes" "$OUT/apk/assets"
 
-say "1/7 собираем ассеты"
-# Веб-слой и ядро — внутрь APK, чтобы работало офлайн
+say "1/7 collecting the assets"
+# The web layer and the core go inside the APK so it works offline
 cp "$ROOT/web/index.html" "$ROOT/web/style.css" "$ROOT/web/app.js" \
    "$ROOT/web/pdf-web.js" "$OUT/apk/assets/"
 mkdir -p "$OUT/apk/assets/core"
 cp "$ROOT"/core/*.mjs "$OUT/apk/assets/core/"
-# app.js импортирует '../core/...', а в assets плоская раскладка —
-# поправляем на './core/...'
+# app.js imports '../core/...', while the assets layout is flat —
+# we fix it to './core/...'
 sed -i "s#from '../core/#from './core/#g" "$OUT/apk/assets/app.js"
 ASSET_COUNT=$(find "$OUT/apk/assets" -type f | wc -l)
-echo "   файлов в assets: $ASSET_COUNT"
+echo "   files in assets: $ASSET_COUNT"
 
-say "2/7 aapt2 compile (через qemu)"
+say "2/7 aapt2 compile (through qemu)"
 $QEMU "$BT/aapt2" compile --dir "$OUT/res" -o "$OUT/res.zip" 2>/dev/null || true
 
 say "3/7 aapt2 link"
@@ -54,26 +55,27 @@ say "4/7 javac"
 mkdir -p "$OUT/gen"
 find "$ROOT/android/java" -name '*.java' > "$OUT/sources.txt"
 [ -d "$OUT/gen" ] && find "$OUT/gen" -name '*.java' >> "$OUT/sources.txt" 2>/dev/null || true
-# 🔴 -bootclasspath НЕСОВМЕСТИМ с -target 11 в JDK 17:
+# 🔴 -bootclasspath is INCOMPATIBLE with -target 11 on JDK 17:
 #    "error: option --boot-class-path not allowed with target 11"
-#    Правильно: --release 11 + -classpath android.jar
+#    The right way: --release 11 + -classpath android.jar
 javac --release 11 -nowarn \
   -classpath "$PLATFORM" \
   -d "$OUT/classes" \
   @"$OUT/sources.txt"
 
-# ⚠️ Ошибка javac раньше НЕ останавливала скрипт (пайп съедал код
-# возврата), и сборка «успешно» доходила до apksigner с пустым dex.
+# ⚠️ A javac error used NOT to stop the script (the pipe swallowed the
+# exit code), and the build "successfully" reached apksigner with an
+# empty dex.
 CLASS_COUNT=$(find "$OUT/classes" -name '*.class' | wc -l)
-[ "$CLASS_COUNT" -gt 0 ] || { echo "javac не создал ни одного .class"; exit 1; }
-echo "   классов: $CLASS_COUNT"
+[ "$CLASS_COUNT" -gt 0 ] || { echo "javac produced no .class files"; exit 1; }
+echo "   classes: $CLASS_COUNT"
 
 say "5/7 d8"
 find "$OUT/classes" -name '*.class' > "$OUT/classes.txt"
 "$BT/d8" --release --lib "$PLATFORM" --output "$OUT" @"$OUT/classes.txt"
-[ -f "$OUT/classes.dex" ] || { echo "d8 не создал classes.dex"; exit 1; }
+[ -f "$OUT/classes.dex" ] || { echo "d8 did not create classes.dex"; exit 1; }
 
-say "6/7 упаковка"
+say "6/7 packing"
 cd "$OUT"
 cp base.apk unsigned.apk
 mkdir -p stage && cp classes.dex stage/
@@ -81,7 +83,7 @@ mkdir -p stage && cp classes.dex stage/
 (cd apk && zip -qr "$OUT/unsigned.apk" assets)
 $QEMU "$BT/zipalign" -p -f 4 unsigned.apk aligned.apk
 
-say "7/7 подпись"
+say "7/7 signing"
 KS="$ROOT/android/debug.keystore"
 if [ ! -f "$KS" ]; then
   keytool -genkeypair -keystore "$KS" -storepass android -keypass android \
@@ -91,9 +93,9 @@ fi
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
   --out "$APK" aligned.apk
 
-say "проверка"
+say "verification"
 "$BT/apksigner" verify --print-certs "$APK" | head -3
 $QEMU "$BT/aapt2" dump badging "$APK" 2>/dev/null | head -3
 ls -la "$APK"
 echo
-echo "готово: $APK"
+echo "done: $APK"

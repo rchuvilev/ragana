@@ -1,9 +1,11 @@
-// Сканер файловой системы для Node/CLI: строит ФС-снимок с хэшами.
+// A filesystem scanner for Node/CLI: builds a filesystem snapshot with
+// hashes.
 //
-// Хэшируется содержимое, не mtime — см. core/snapshot.mjs. Цена измерена:
-// WebCrypto 698 МБ/с на этом телефоне, 1 ГБ = 1.4 с, что дешевле четырёх
-// эмбеддингов. fastSkip переиспользует прошлый хэш, когда mtime И размер
-// совпали, но это ускоритель, а не условие корректности.
+// The content is hashed, not the mtime — see core/snapshot.mjs. The
+// price is measured: WebCrypto at 698 MB/s on this phone, 1 GB = 1.4 s,
+// which is cheaper than four embeddings. fastSkip reuses the previous
+// hash when both mtime AND size match, but that is an accelerator, not
+// a condition for correctness.
 
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
@@ -11,19 +13,19 @@ import { webcrypto } from 'node:crypto';
 import { hashBytes, entry, fastSkip } from '../core/snapshot.mjs';
 import { detect, isSupported, parserVersionFor, formatInfo } from '../core/formats.mjs';
 
-/** Каталоги, которые никогда не индексируются. */
+/** Directories that are never indexed. */
 const SKIP_DIRS = new Set([
   'node_modules', '.git', '.svn', '.hg', '__pycache__',
   '.cache', '.thumbnails', '.trash', 'build', 'dist',
 ]);
 
 /**
- * Рекурсивный обход каталога.
+ * A recursive directory walk.
  *
  * @param {string} root
  * @param {object} [opts]
- * @param {number} [opts.maxBytes] пропускать файлы больше (по умолчанию 64 МБ)
- * @param {Map<string, import('../types/index.js').FileEntry>} [opts.prev] прошлый снимок для fastSkip
+ * @param {number} [opts.maxBytes] skip files larger than this (64 MB by default)
+ * @param {Map<string, import('../types/index.js').FileEntry>} [opts.prev] the previous snapshot, for fastSkip
  * @param {(path: string) => void} [opts.onFile]
  * @returns {Promise<{files: Map<string, import('../types/index.js').FileEntry>, skipped: Array<{path: string, why: string}>}>}
  */
@@ -41,7 +43,7 @@ export async function scanDir(root, opts = {}) {
     try {
       entries = await readdir(dir, { withFileTypes: true });
     } catch (e) {
-      skipped.push({ path: dir, why: `не читается: ${String(e)}` });
+      skipped.push({ path: dir, why: `not readable: ${String(e)}` });
       return;
     }
     for (const d of entries) {
@@ -59,23 +61,23 @@ export async function scanDir(root, opts = {}) {
       try {
         st = await stat(full);
       } catch (e) {
-        skipped.push({ path: rel, why: 'нет доступа' });
+        skipped.push({ path: rel, why: 'no access' });
         continue;
       }
       if (st.size > maxBytes) {
-        skipped.push({ path: rel, why: `слишком большой (${(st.size / 1048576).toFixed(1)} МБ)` });
+        skipped.push({ path: rel, why: `too large (${(st.size / 1048576).toFixed(1)} MB)` });
         continue;
       }
       if (st.size === 0) {
-        skipped.push({ path: rel, why: 'пустой' });
+        skipped.push({ path: rel, why: 'empty' });
         continue;
       }
 
       const mtime = Math.floor(st.mtimeMs);
       const old = prev?.get(rel);
 
-      // Быстрый путь: mtime и размер совпали — переиспользуем хэш.
-      // Ошибка в сторону «перепроверить» безопасна, в сторону «пропустить» нет.
+      // The fast path: mtime and size match — we reuse the hash.
+      // Erring towards "check again" is safe, towards "skip" it is not.
       if (old && fastSkip({ size: st.size, mtime }, old)) {
         files.set(rel, old);
         onFile?.(rel);
@@ -86,14 +88,14 @@ export async function scanDir(root, opts = {}) {
       try {
         bytes = await readFile(full);
       } catch {
-        skipped.push({ path: rel, why: 'нет доступа' });
+        skipped.push({ path: rel, why: 'no access' });
         continue;
       }
 
       const head = bytes.subarray(0, 64);
       const format = detect(rel, head);
       if (!isSupported(format)) {
-        skipped.push({ path: rel, why: `формат ${format} не поддерживается` });
+        skipped.push({ path: rel, why: `the ${format} format is not supported` });
         continue;
       }
 
@@ -111,12 +113,12 @@ export async function scanDir(root, opts = {}) {
 }
 
 /**
- * Извлечение текста из файла.
+ * Extracting text from a file.
  *
- * PDF и изображения требуют отдельных парсеров: PDF — текстового слоя,
- * изображения — OCR. Пока они не подключены, функция честно сообщает
- * об этом, а не возвращает пустую строку: молчаливо пустой документ
- * выглядел бы как успешно проиндексированный.
+ * PDFs and images require separate parsers: a PDF needs its text layer,
+ * images need OCR. While those are not wired in, the function says so
+ * honestly instead of returning an empty string: a silently empty
+ * document would look like a successfully indexed one.
  *
  * @param {string} root
  * @param {string} rel
@@ -136,7 +138,7 @@ export async function readDocument(root, rel) {
     return extractPdfText(new Uint8Array(bytes));
   }
   throw new Error(
-    `${rel}: формат ${format} требует ${info.ocr === true ? 'OCR' : 'парсера'}, ` +
-    `который ещё не подключён`,
+    `${rel}: the ${format} format requires ${info.ocr === true ? 'OCR' : 'a parser'} ` +
+    `that is not wired in yet`,
   );
 }

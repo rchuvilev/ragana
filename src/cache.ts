@@ -1,34 +1,38 @@
-// Кэш эмбеддингов по хэшу текста.
+// A cache of embeddings keyed by the text's hash.
 //
-// ИДЕЯ ЗАИМСТВОВАНА У STRATA (docs/HOW_IT_WORKS.md): держать «горячее» в
-// быстром хранилище, остальное считать по месту. У нас другая задача —
-// модель 113 МБ влезает целиком, так что выгружать эксперты не нужно, —
-// но сам принцип переносится на другой уровень: не пересчитывать то, что
-// уже считали.
+// THE IDEA IS BORROWED FROM STRATA (docs/HOW_IT_WORKS.md): keep the hot
+// things in fast storage and compute the rest in place. Our task is
+// different — the 113 MB model fits whole, so there are no experts to
+// swap out — but the principle carries over to another level: do not
+// recompute what has already been computed.
 //
-// ЧТО ИМЕННО ПЕРЕНОСИМО, А ЧТО НЕТ (решено замером, не рассуждением):
+// WHAT TRANSFERS AND WHAT DOES NOT (decided by measurement, not by
+// reasoning):
 //
-//  ✅ «Чтение большими кусками» -> батчинг эмбеддингов.
-//     Замер (медиана 3 прогонов): 1 текст 227 мс, 12 текстов 130 мс/текст,
-//     48 текстов 128 мс/текст. Плато с ~12. Применено: BATCH 8 -> 24,
-//     ускорение 1.75x. Это единственный приём, давший прямой выигрыш.
+//  ✅ "Read in large blocks" -> batching the embeddings.
+//     Measured (median of 3 runs): 1 text 227 ms, 12 texts 130 ms per
+//     text, 48 texts 128 ms per text. A plateau from ~12 on. Applied:
+//     BATCH 8 -> 24, a 1.75x speed-up. This is the only technique that
+//     produced a direct win.
 //
-//  ✅ «Горячее в быстрой памяти» -> этот кэш + резидентный режим.
-//     Загрузка модели 6.0 с = стоимость 29 эмбеддингов. Для CLI, который
-//     стартует на каждый поиск, это ДОМИНИРУЮЩАЯ статья расходов.
+//  ✅ "Hot data in fast memory" -> this cache plus a resident mode.
+//     Loading the model takes 6.0 s = the cost of 29 embeddings. For a
+//     CLI that starts up for every search this is the DOMINANT expense.
 //
-//  ❌ Параллельная работа GPU и CPU. Нечего распараллеливать: один WASM
-//     бэкенд. Замер numThreads: 1 -> 1004 мс, 2 -> 992 мс, 4 -> 988 мс на
-//     8 текстов, то есть разница 1.6% — в пределах шума. Причина известна:
-//     ORT создаёт воркер через blob:, который Node не грузит, поэтому
-//     потоки фактически не включаются.
+//  ❌ Running GPU and CPU in parallel. There is nothing to parallelise:
+//     a single WASM backend. numThreads measured: 1 -> 1004 ms, 2 ->
+//     992 ms, 4 -> 988 ms for 8 texts, i.e. a 1.6% difference — within
+//     the noise. The reason is known: ORT creates its worker through a
+//     blob: URL, which Node does not load, so the threads never
+//     actually turn on.
 //
-//  ❌ Spec-decoding («угадай, потом проверь»). Приём для АВТОРЕГРЕССИОННОЙ
-//     генерации: черновик дешёвой моделью, проверка дорогой. Эмбеддер —
-//     один проход энкодера, предсказывать нечего. Появится смысл, только
-//     если добавим генерацию ответа.
+//  ❌ Speculative decoding ("guess, then verify"). A technique for
+//     AUTOREGRESSIVE generation: a draft from a cheap model, checked by
+//     an expensive one. An embedder is a single encoder pass, there is
+//     nothing to predict. It will make sense only if we add answer
+//     generation.
 //
-//  ❌ Выгрузка экспертов на SSD. Модель и так целиком в памяти.
+//  ❌ Offloading experts to SSD. The model is entirely in memory anyway.
 
 import { Database } from 'bun:sqlite';
 
@@ -39,11 +43,12 @@ export interface CacheStats {
 }
 
 /**
- * Кэш векторов, переживающий перезапуск процесса.
+ * A vector cache that survives a process restart.
  *
- * Ключ — хэш ТЕКСТА вместе с именем модели: смена модели обязана
- * инвалидировать кэш, иначе получим векторы из разных пространств в
- * одном индексе, а это тихо ломает ранжирование.
+ * The key is the hash of the TEXT together with the model's name:
+ * changing the model has to invalidate the cache, otherwise we end up
+ * with vectors from different spaces in one index, which quietly breaks
+ * ranking.
  */
 export class EmbeddingCache {
   private db: Database;
@@ -62,8 +67,8 @@ export class EmbeddingCache {
         at    INTEGER NOT NULL
       )
     `);
-    // Индекс по частоте: нужен для вытеснения наименее используемого —
-    // прямой аналог адаптивного кэша Strata, только по текстам.
+    // An index by frequency: needed to evict the least used entries —
+    // a direct analogue of Strata's adaptive cache, only over texts.
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_cache_used ON embedding_cache(used, at)');
   }
 
@@ -97,7 +102,7 @@ export class EmbeddingCache {
     this.stats.stored++;
   }
 
-  /** Вытеснение наименее используемых, чтобы кэш не рос бесконечно. */
+  /** Evicting the least used entries so the cache does not grow forever. */
   prune(keep = 50_000): number {
     const total = this.db.query<{ n: number }, []>(
       'SELECT COUNT(*) AS n FROM embedding_cache',
@@ -122,11 +127,11 @@ export class EmbeddingCache {
 }
 
 /**
- * Оборачивает эмбеддер кэшем.
+ * Wraps an embedder in the cache.
  *
- * Пачка разделяется на известное и неизвестное; модель получает ТОЛЬКО
- * неизвестное, и батчинг от этого не страдает — наоборот, пачка из
- * промахов остаётся плотной.
+ * A batch is split into the known and the unknown; the model receives
+ * ONLY the unknown part, and batching does not suffer — on the
+ * contrary, the batch of misses stays dense.
  */
 export function withCache(
   embedder: { dim: number; embed: (texts: string[]) => Promise<Float32Array[]> },
@@ -158,9 +163,9 @@ export function withCache(
         }
       }
 
-      // Пустой вектор вместо null: вызывающий не должен разбираться с
-      // дырами, а нулевой вектор даёт нулевое сходство — то есть просто
-      // не попадает в выдачу.
+      // An empty vector instead of null: the caller should not have to
+      // deal with holes, and a zero vector gives zero similarity — that
+      // is, it simply never reaches the results.
       return out.map((v) => v ?? new Float32Array(embedder.dim));
     },
   };

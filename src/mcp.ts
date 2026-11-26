@@ -1,13 +1,14 @@
-// MCP-сервер поверх stdio.
+// MCP server over stdio.
 //
-// Зачем, когда есть CLI с --json: модель не должна разбирать текстовый
-// вывод и угадывать формат. MCP даёт типизированный контракт — описание
-// инструмента, схему аргументов и структурированный ответ. Это и есть
-// главная цель проекта: подключаться к любой модели в пайплайн.
+// Why, when there is a CLI with --json: a model should not have to
+// parse text output and guess its format. MCP gives a typed contract —
+// a tool description, an argument schema and a structured answer. That
+// is the project's main goal: plugging into any model's pipeline.
 //
-// Протокол реализован вручную, без SDK: нужны ровно три метода
-// (initialize, tools/list, tools/call), а зависимость пришлось бы
-// вшивать в бинарь ради сотни строк.
+// The protocol is implemented by hand, without an SDK: exactly three
+// methods are needed (initialize, tools/list, tools/call), and the
+// dependency would have to be embedded into the binary for a hundred
+// lines of work.
 
 import { ensureWorkspace, writeSearchLog } from './workspace.ts';
 import { RagStore } from './store.ts';
@@ -26,21 +27,21 @@ const TOOLS = [
   {
     name: 'search_documents',
     description:
-      'Поиск по локальным документам пользователя с дословными цитатами. '
-      + 'Возвращает выдержки с путём к файлу и координатой: номером страницы '
-      + 'для PDF и изображений, таймкодом для аудио и видео. Применяй, когда '
-      + 'вопрос касается содержимого файлов пользователя.',
+      'Search the user\'s local documents and return verbatim citations. '
+      + 'Gives excerpts with the file path and a coordinate: a page number '
+      + 'for PDFs and images, a timecode for audio and video. Use it when '
+      + 'the question concerns the contents of the user\'s files.',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Вопрос на естественном языке' },
+        query: { type: 'string', description: 'A question in natural language' },
         limit: {
-          type: 'integer', description: 'Сколько цитат вернуть (по умолчанию 5)',
+          type: 'integer', description: 'How many citations to return (5 by default)',
           minimum: 1, maximum: 20,
         },
         mode: {
           type: 'string', enum: ['hybrid', 'vector', 'lexical'],
-          description: 'Способ поиска: hybrid (по умолчанию), vector — по смыслу, lexical — по словам',
+          description: 'Search mode: hybrid (default), vector — by meaning, lexical — by words',
         },
       },
       required: ['query'],
@@ -49,8 +50,8 @@ const TOOLS = [
   {
     name: 'index_status',
     description:
-      'Состояние локальной базы: сколько файлов и фрагментов проиндексировано, '
-      + 'где лежит папка документов.',
+      'State of the local database: how many files and chunks are indexed, '
+      + 'and where the documents folder is.',
     inputSchema: { type: 'object', properties: {} },
   },
 ] as const;
@@ -65,7 +66,7 @@ function fail(id: Request['id'], code: number, message: string): void {
   );
 }
 
-/** Текстовый ответ инструмента в формате MCP. */
+/** A tool's text answer in MCP format. */
 function toolText(text: string, isError = false): unknown {
   return { content: [{ type: 'text', text }], isError };
 }
@@ -75,8 +76,9 @@ export async function runMcp(makeEmbedder: (db: string) => Promise<Embedder>): P
     process.env.RAGANA_HOME ?? undefined,
   );
 
-  // Эмбеддер поднимается ЛЕНИВО: загрузка модели стоит 6-7 с, и платить
-  // их при вызове index_status, которому модель не нужна, незачем.
+  // The embedder is brought up LAZILY: loading the model costs 6-7 s,
+  // and there is no reason to pay that for index_status, which does not
+  // need the model.
   let embedder: Embedder | null = null;
   const getEmbedder = async (): Promise<Embedder> => {
     embedder ??= await makeEmbedder(layout.dbFile);
@@ -94,7 +96,7 @@ export async function runMcp(makeEmbedder: (db: string) => Promise<Embedder>): P
         return;
 
       case 'notifications/initialized':
-        return; // уведомление, ответа не требует
+        return; // a notification, no answer required
 
       case 'tools/list':
         reply(req.id, { tools: TOOLS });
@@ -121,18 +123,18 @@ export async function runMcp(makeEmbedder: (db: string) => Promise<Embedder>): P
         if (name === 'search_documents') {
           const query = String(args.query ?? '').trim();
           if (!query) {
-            reply(req.id, toolText('Пустой запрос', true));
+            reply(req.id, toolText('Empty query', true));
             return;
           }
 
           const store = new RagStore(layout.dbFile, 384);
           try {
             if (store.chunkCount() === 0) {
-              // Честное указание на причину вместо пустого результата:
-              // модель должна сказать пользователю, что делать.
+              // An honest statement of the cause instead of an empty
+              // result: the model has to tell the user what to do.
               reply(req.id, toolText(
-                'База пуста. Положите документы в ' + layout.docsDir
-                + ' и выполните индексацию (ragana --index).', true,
+                'The database is empty. Put documents into ' + layout.docsDir
+                + ' and run the indexing (ragana --index).', true,
               ));
               return;
             }
@@ -152,7 +154,7 @@ export async function runMcp(makeEmbedder: (db: string) => Promise<Embedder>): P
             );
 
             if (res.citations.length === 0) {
-              reply(req.id, toolText('Ничего не найдено по запросу: ' + query));
+              reply(req.id, toolText('Nothing found for the query: ' + query));
               return;
             }
 
@@ -161,7 +163,7 @@ export async function runMcp(makeEmbedder: (db: string) => Promise<Embedder>): P
               citations: res.citations.map((c) => ({
                 path: c.chunk.path,
                 location: c.chunk.label
-                  ?? (c.chunk.page !== undefined ? `с. ${c.chunk.page}` : null),
+                  ?? (c.chunk.page !== undefined ? `p. ${c.chunk.page}` : null),
                 page: c.chunk.page ?? null,
                 startSec: c.chunk.startSec ?? null,
                 endSec: c.chunk.endSec ?? null,
@@ -176,18 +178,18 @@ export async function runMcp(makeEmbedder: (db: string) => Promise<Embedder>): P
           return;
         }
 
-        fail(req.id, -32601, `неизвестный инструмент: ${name}`);
+        fail(req.id, -32601, `unknown tool: ${name}`);
         return;
       }
 
       default:
-        fail(req.id, -32601, `неизвестный метод: ${req.method}`);
+        fail(req.id, -32601, `unknown method: ${req.method}`);
     }
   };
 
-  // Построчное чтение stdin: MCP передаёт по одному JSON-объекту на
-  // строку. Частичные строки накапливаются в буфере — пакет может
-  // прийти разрезанным по границе чтения.
+  // Line-by-line reading of stdin: MCP sends one JSON object per line.
+  // Partial lines accumulate in a buffer — a packet can arrive cut at
+  // a read boundary.
   let buffer = '';
   for await (const chunk of process.stdin) {
     buffer += new TextDecoder().decode(chunk as Uint8Array);
@@ -200,7 +202,7 @@ export async function runMcp(makeEmbedder: (db: string) => Promise<Embedder>): P
       try {
         req = JSON.parse(trimmed);
       } catch {
-        // Ответить на неразобранный запрос нечем: id неизвестен
+        // There is nothing to answer an unparsed request with: the id is unknown
         continue;
       }
       try {

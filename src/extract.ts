@@ -1,17 +1,19 @@
-// Расшифровка любого файла в Markdown С КООРДИНАТАМИ.
+// Transcribing any file into Markdown WITH COORDINATES.
 //
-// Координата — не украшение: по ней цитата указывает, куда смотреть в
-// оригинале. Для PDF и изображений это страница, для аудио и видео —
-// таймкод. MD-файл кладётся рядом с оригиналом и обновляется при его
-// изменении; векторизация работает с MD, а не с бинарём.
+// A coordinate is not decoration: it is what lets a citation point at a
+// place in the original. For PDFs and images that is a page, for audio
+// and video a timecode. The MD file is placed next to the original and
+// refreshed when it changes; embedding works on the MD, not on the
+// binary file.
 //
-// ИЗМЕРЕНО на этом устройстве (см. docs/REQUIREMENTS.md):
-//   tesseract 5.5.0, 66 языков — «Франшиза составляет 300 евро» символ
-//     в символ, рус+англ+нем на одной картинке. Доли секунды на страницу.
-//   pdftotext -layout — страницы разделяются \f, 2 страницы корректно.
-//   whisper-tiny — 24 с загрузка + 5.7 с на 3.7 с аудио
-//   whisper-base — 16.4 с на те же 3.7 с = ×4.4 реального времени
-// Отсюда: OCR включён всегда, ASR — только по явному согласию.
+// MEASURED on this device (see docs/REQUIREMENTS.md):
+//   tesseract 5.5.0, 66 languages — "Франшиза составляет 300 евро"
+//     character for character, rus+eng+deu on a single image. Fractions
+//     of a second per page.
+//   pdftotext -layout — pages separated by \f, 2 pages correctly.
+//   whisper-tiny — 24 s loading + 5.7 s for 3.7 s of audio
+//   whisper-base — 16.4 s for the same 3.7 s = x4.4 real time
+// Hence: OCR is always on, ASR only with explicit consent.
 
 import { $ } from 'bun';
 import { basename, extname, join } from 'node:path';
@@ -20,92 +22,92 @@ import { tmpdir } from 'node:os';
 import { missingTool, missingAnyTool } from './tools.ts';
 
 /**
- * Путь в том виде, в каком его понимает tesseract.
+ * A path in the form tesseract understands.
  *
- * 🔴 LEPTONICA (БИБЛИОТЕКА ВНУТРИ TESSERACT) ПОДМЕНЯЕТ ПУТИ, НАЧИНАЮЩИЕСЯ
- * С `/tmp`: она считает их «своим» временным каталогом и переписывает на
- * системный. На macOS это `/var/folders/.../T/`, поэтому файл
- * оказывается не найден:
+ * 🔴 LEPTONICA (THE LIBRARY INSIDE TESSERACT) REWRITES PATHS THAT START
+ * WITH `/tmp`: it treats them as "its own" temporary directory and maps
+ * them onto the system one. On macOS that is `/var/folders/.../T/`, so
+ * the file ends up not found:
  *
- *   Error in fopenReadStream: failed to open locally with tail скан.png
- *   Leptonica Error in findFileFormat: image file not found: /tmp/скан.png
+ *   Error in fopenReadStream: failed to open locally with tail scan.png
+ *   Leptonica Error in findFileFormat: image file not found: /tmp/scan.png
  *
- * При этом ТОТ ЖЕ файл по пути `/private/tmp/скан.png` читается без
- * нареканий. Отсюда правило: tesseract получает ТОЛЬКО настоящий путь.
- * На Linux realpath ничего не меняет, и подмена там безвредна.
+ * Meanwhile THE SAME file at `/private/tmp/scan.png` is read without
+ * complaint. Hence the rule: tesseract only ever gets the real path.
+ * On Linux realpath changes nothing, and the rewrite is harmless there.
  */
 async function ocrPath(path: string): Promise<string> {
   return realpath(path).catch(() => path);
 }
 
-/** Что делать с медиа: расшифровка дорогая, решает пользователь. */
+/** What to do with media: transcription is expensive, the user decides. */
 export type MediaPolicy = 'skip' | 'transcribe';
 
 /**
- * Движок распознавания изображений.
+ * Image recognition engine.
  *
- * ЗАМЕРЕНО, и это определило каскад:
- *   | задача                  | tesseract        | Florence-2        |
+ * MEASURED, and that is what shaped the cascade:
+ *   | task                    | tesseract        | Florence-2        |
  *   |-------------------------|------------------|-------------------|
- *   | русский текст           | точно, 0.6 с     | мусор, 91.7 с     |
- *   | английский текст        | точно, 0.6 с     | с ошибками, 86 с  |
- *   | таблица (87 блоков)     | плоский текст    | блоки+координаты, 176 с |
- *   | картинка БЕЗ текста     | ПУСТО            | осмысленное описание |
+ *   | Russian text            | exact, 0.6 s     | garbage, 91.7 s   |
+ *   | English text            | exact, 0.6 s     | with errors, 86 s |
+ *   | table (87 blocks)       | flat text        | blocks+coords, 176 s |
+ *   | image WITHOUT text      | EMPTY            | a sensible description |
  *
- * Florence-2 проигрывает как OCR на ЛЮБОМ языке: «Deductible is 300 euro
- * per claim» он прочитал как «Deutscible is 30 euro per chaim». Поэтому
- * его единственная ниша — ОПИСАНИЕ изображений, где tesseract бессилен.
+ * Florence-2 loses as an OCR in ANY language: it read "Deductible is
+ * 300 euro per claim" as "Deutscible is 30 euro per chaim". So its only
+ * niche is DESCRIBING images, where tesseract is powerless.
  *
- *   tesseract — всегда и для всего текста, 66 языков
- *   florence  — принудительно, для опытов и таблиц
- *   auto      — tesseract, плюс ОПИСАНИЕ от Florence-2 там, где
- *               tesseract ничего не нашёл (рекомендуется)
+ *   tesseract — always, for all text, 66 languages
+ *   florence  — forced, for experiments and tables
+ *   auto      — tesseract, plus a DESCRIPTION from Florence-2 where
+ *               tesseract found nothing (recommended)
  */
 export type OcrEngine = 'tesseract' | 'florence' | 'auto';
 
 export interface ExtractOptions {
-  /** Языки для OCR, например 'rus+eng'. */
+  /** OCR languages, e.g. 'rus+eng'. */
   ocrLanguages?: string;
-  /** Чем распознавать изображения. */
+  /** What to recognise images with. */
   ocrEngine?: OcrEngine;
-  /** Обрабатывать ли аудио и видео. */
+  /** Whether to process audio and video. */
   media?: MediaPolicy;
-  /** Модель ASR. tiny быстрее, base точнее. */
+  /** ASR model. tiny is faster, base more accurate. */
   asrModel?: 'tiny' | 'base' | 'small';
-  /** Куда сообщать о ходе работы. */
+  /** Where to report progress. */
   onProgress?: (note: string) => void;
 }
 
 export interface ExtractResult {
-  /** Готовый Markdown с координатами. */
+  /** The finished Markdown with coordinates. */
   markdown: string;
-  /** Чем расшифровано — попадает в шапку MD. */
+  /** How it was transcribed — goes into the MD header. */
   method: string;
-  /** Сколько единиц координат получилось (страниц либо сегментов). */
+  /** How many coordinate units came out (pages or segments). */
   units: number;
-  /** Предупреждения, которые пользователь обязан увидеть. */
+  /** Warnings the user has to see. */
   warnings: string[];
 }
 
-/** Группы по способу расшифровки. */
+/** Groups by the way they are transcribed. */
 export type Kind = 'text' | 'pdf' | 'image' | 'audio' | 'video' | 'unsupported';
 
 const EXT_KIND: Record<string, Kind> = {
-  // текст читается как есть
+  // text is read as it is
   txt: 'text', md: 'text', markdown: 'text', csv: 'text', tsv: 'text',
   json: 'text', xml: 'text', yaml: 'text', yml: 'text', ini: 'text',
   html: 'text', htm: 'text', rst: 'text', org: 'text', tex: 'text',
   log: 'text', srt: 'text', vtt: 'text',
-  // PDF: сначала текстовый слой, при его отсутствии — OCR постранично
+  // PDF: the text layer first, OCR page by page when there is none
   pdf: 'pdf',
-  // изображения
+  // images
   png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', bmp: 'image',
   webp: 'image', tif: 'image', tiff: 'image', heic: 'image', heif: 'image',
   avif: 'image', pbm: 'image', pgm: 'image', ppm: 'image',
-  // аудио
+  // audio
   mp3: 'audio', wav: 'audio', m4a: 'audio', flac: 'audio', ogg: 'audio',
   opus: 'audio', aac: 'audio', wma: 'audio', aiff: 'audio',
-  // видео
+  // video
   mp4: 'video', mkv: 'video', mov: 'video', avi: 'video', webm: 'video',
   m4v: 'video', wmv: 'video', flv: 'video', mpg: 'video', mpeg: 'video',
 };
@@ -115,31 +117,31 @@ export function kindOf(path: string): Kind {
   return EXT_KIND[ext] ?? 'unsupported';
 }
 
-/** Нужна ли расшифровка в MD (для текста она не нужна). */
+/** Whether an MD transcript is needed (text does not need one). */
 export function needsTranscript(path: string): boolean {
   const k = kindOf(path);
   return k !== 'text' && k !== 'unsupported';
 }
 
-/** Путь MD-файла рядом с оригиналом: document.pdf -> document.pdf.md */
+/** Path of the MD file next to the original: document.pdf -> document.pdf.md */
 export function transcriptPath(path: string): string {
   return `${path}.md`;
 }
 
 function header(src: string, method: string, extra: string[] = []): string {
   const lines = [
-    `<!-- расшифровка ragana -->`,
+    `<!-- ragana transcript -->`,
     `# ${basename(src)}`,
     '',
-    `- источник: \`${src}\``,
-    `- метод: ${method}`,
+    `- source: \`${src}\``,
+    `- method: ${method}`,
     ...extra.map((e) => `- ${e}`),
     '',
   ];
   return lines.join('\n');
 }
 
-/** Секунды -> MM:SS.mmm для таймкодов. */
+/** Seconds -> MM:SS.mmm for timecodes. */
 export function stamp(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
@@ -150,9 +152,9 @@ export function stamp(sec: number): string {
 // ---------- PDF ----------
 
 /**
- * Текстовый слой PDF постранично.
- * pdftotext разделяет страницы символом \f (form feed) — на этом и
- * строится нумерация. Проверено: 2 страницы, 4151 + 2508 символов.
+ * The PDF text layer, page by page.
+ * pdftotext separates pages with \f (form feed) — that is what the
+ * numbering is built on. Verified: 2 pages, 4151 + 2508 characters.
  */
 async function pdfTextLayer(path: string): Promise<string[]> {
   const out = await $`pdftotext -layout ${path} -`.quiet().nothrow();
@@ -160,24 +162,24 @@ async function pdfTextLayer(path: string): Promise<string[]> {
   return out.stdout.toString('utf8').split('\f');
 }
 
-/** Страницы PDF как изображения -> OCR. Для сканов без текстового слоя. */
+/** PDF pages as images -> OCR. For scans with no text layer. */
 async function pdfOcr(
   path: string, langs: string, onProgress?: (n: string) => void,
 ): Promise<string[]> {
-  // tmpdir(), а не '/tmp': см. ocrPath — из каталога с таким именем
-  // tesseract не прочитает ни одной отрендеренной страницы.
+  // tmpdir(), not '/tmp': see ocrPath — out of a directory with that
+  // name tesseract would not read a single rendered page.
   const base = await ocrPath(tmpdir());
   const tmp = join(base, `ragana-ocr-${Date.now()}`);
   await $`mkdir -p ${tmp}`.quiet().nothrow();
   try {
-    // 200 dpi — компромисс: ниже теряется мелкий шрифт, выше растёт время
+    // 200 dpi is a compromise: lower loses small type, higher costs time
     await $`pdftoppm -r 200 -png ${path} ${tmp}/p`.quiet().nothrow();
     const listed = await $`ls ${tmp}`.quiet().nothrow();
     const files = listed.stdout.toString('utf8').trim().split('\n')
       .filter((f) => f.endsWith('.png')).sort();
     const pages: string[] = [];
     for (let i = 0; i < files.length; i++) {
-      onProgress?.(`OCR страницы ${i + 1}/${files.length}`);
+      onProgress?.(`OCR of page ${i + 1}/${files.length}`);
       const r = await $`tesseract ${join(tmp, files[i]!)} stdout -l ${langs}`
         .quiet().nothrow();
       pages.push(r.exitCode === 0 ? r.stdout.toString('utf8') : '');
@@ -189,19 +191,19 @@ async function pdfOcr(
 }
 
 /**
- * Распознавание с автоподбором языков.
+ * Recognition with automatic language narrowing.
  *
- * 🔴 НАБОР ЯЗЫКОВ РЕШАЕТ КАЧЕСТВО. Замер на одной картинке с английским
- * текстом «Deductible is 300 euro per claim»:
- *   -l eng      «Deductible is 300 euro per claim»   точно
- *   -l rus+eng  «Deductible 15 300 еиго рег claim»   латиница подменена
- *   -l rus      «РедисНЫе 15 300 еиго рег с/айт»     мусор
- * То есть лишний язык в наборе ХУЖЕ, чем его отсутствие: tesseract
- * подставляет похожие по начертанию буквы чужого алфавита.
+ * 🔴 THE LANGUAGE SET DECIDES THE QUALITY. Measured on one image with
+ * the English text "Deductible is 300 euro per claim":
+ *   -l eng      "Deductible is 300 euro per claim"   exact
+ *   -l rus+eng  "Deductible 15 300 еиго рег claim"   Latin replaced
+ *   -l rus      "РедисНЫе 15 300 еиго рег с/айт"     garbage
+ * That is, an extra language in the set is WORSE than its absence:
+ * tesseract substitutes similarly shaped letters of the other alphabet.
  *
- * Поэтому делается два прохода: сначала широким набором — чтобы понять,
- * какая письменность на картинке, затем узким — ради точности. Второй
- * проход стоит те же ~0.6 с, что приемлемо против 96 с у Florence-2.
+ * Hence two passes: first a broad set — to find out which script is on
+ * the image — then a narrow one for accuracy. The second pass costs the
+ * same ~0.6 s, which is acceptable against Florence-2's 96 s.
  */
 async function ocrAdaptive(
   path: string, requested: string,
@@ -210,7 +212,7 @@ async function ocrAdaptive(
   const first = await $`tesseract ${path} stdout -l ${requested}`.quiet().nothrow();
   const firstText = first.exitCode === 0 ? first.stdout.toString('utf8').trim() : '';
 
-  // Если язык задан одиночным — пользователь знает, что делает
+  // When a single language is requested the user knows what they are doing
   if (!requested.includes('+') || firstText.length < 10) {
     return { text: firstText, langs: requested };
   }
@@ -222,16 +224,17 @@ async function ocrAdaptive(
   const second = await $`tesseract ${path} stdout -l ${narrowed}`.quiet().nothrow();
   const secondText = second.exitCode === 0 ? second.stdout.toString('utf8').trim() : '';
 
-  // Берём второй результат, только если он не короче: сужение набора
-  // могло отрезать нужный язык, и тогда лучше вернуться к широкому.
+  // The second result is taken only when it is not shorter: narrowing
+  // the set could have cut off a needed language, and then it is better
+  // to fall back to the broad one.
   return secondText.length >= firstText.length * 0.8
     ? { text: secondText, langs: narrowed }
     : { text: firstText, langs: requested };
 }
 
-// ---------- медиа ----------
+// ---------- media ----------
 
-/** Длительность в секундах, 0 если неизвестна. */
+/** Duration in seconds, 0 when unknown. */
 async function durationOf(path: string): Promise<number> {
   const r = await $`ffprobe -v error -show_entries format=duration -of csv=p=0 ${path}`
     .quiet().nothrow();
@@ -246,9 +249,9 @@ export interface AsrSegment {
 }
 
 /**
- * Расшифровка речи. Вынесена в отдельный модуль и грузится лениво:
- * загрузка модели стоит ~24 с, и платить их при индексации текстовых
- * файлов незачем.
+ * Speech transcription. Moved into a separate module and loaded lazily:
+ * loading the model costs ~24 s, and there is no reason to pay that
+ * while indexing text files.
  */
 async function transcribeMedia(
   path: string, model: string, onProgress?: (n: string) => void,
@@ -257,7 +260,7 @@ async function transcribeMedia(
   return transcribe(path, { model, onProgress });
 }
 
-// ---------- точка входа ----------
+// ---------- entry point ----------
 
 export async function extractToMarkdown(
   path: string, opts: ExtractOptions = {},
@@ -274,7 +277,7 @@ export async function extractToMarkdown(
 
   if (kind === 'text') {
     const text = await Bun.file(path).text();
-    return { markdown: text, method: 'как есть', units: 1, warnings };
+    return { markdown: text, method: 'as is', units: 1, warnings };
   }
 
   if (kind === 'pdf') {
@@ -282,25 +285,26 @@ export async function extractToMarkdown(
     if (noPdftotext) warnings.push(noPdftotext);
 
     let pages = await pdfTextLayer(path);
-    let method = 'pdftotext (текстовый слой)';
+    let method = 'pdftotext (text layer)';
 
-    // Пустой текстовый слой = скан. Проверяется ПО СОДЕРЖИМОМУ, а не по
-    // коду возврата: pdftotext успешно отдаёт пустоту для сканов.
+    // An empty text layer means a scan. Judged BY CONTENT, not by the
+    // exit code: pdftotext happily returns emptiness for scans.
     const chars = pages.join('').trim().length;
     if (chars < 40 * Math.max(1, pages.length)) {
-      // Без программ распознавание не состоится, и сказать об этом надо
-      // ДО работы: иначе отказ выглядит как «в документе нет текста».
+      // Without the programs there will be no recognition, and that has
+      // to be said BEFORE the work: otherwise the refusal looks like
+      // "there is no text in this document".
       const noOcr = missingAnyTool('pdftoppm', 'tesseract');
       if (noOcr) {
-        warnings.push(`похоже на скан, нужно распознавание: ${noOcr}`);
+        warnings.push(`looks like a scan, recognition needed: ${noOcr}`);
       } else {
-        onProgress?.('текстового слоя нет, включаю OCR');
+        onProgress?.('no text layer, switching on OCR');
         const ocr = await pdfOcr(path, ocrLanguages, onProgress);
         if (ocr.join('').trim().length > chars) {
           pages = ocr;
           method = `OCR tesseract (${ocrLanguages})`;
         } else if (chars === 0) {
-          warnings.push('ни текстового слоя, ни распознаваемого текста');
+          warnings.push('neither a text layer nor recognisable text');
         }
       }
     }
@@ -308,12 +312,12 @@ export async function extractToMarkdown(
     const body = pages
       .map((p, i) => ({ n: i + 1, t: p.trim() }))
       .filter((p) => p.t.length > 0)
-      .map((p) => `## [с. ${p.n}]\n\n${p.t}`)
+      .map((p) => `## [p. ${p.n}]\n\n${p.t}`)
       .join('\n\n');
 
     const units = pages.filter((p) => p.trim().length > 0).length;
     return {
-      markdown: header(path, method, [`страниц: ${units}`]) + body + '\n',
+      markdown: header(path, method, [`pages: ${units}`]) + body + '\n',
       method, units, warnings,
     };
   }
@@ -325,9 +329,9 @@ export async function extractToMarkdown(
     if (ocrEngine !== 'florence') {
       const noTesseract = missingTool('tesseract');
       if (noTesseract) {
-        // Florence-2 ниже всё равно опишет картинку, поэтому это
-        // предупреждение, а не отказ: текст не распознан, но файл не
-        // выпадает из индекса целиком.
+        // Florence-2 below will still describe the image, so this is a
+        // warning and not a refusal: the text is not recognised, but
+        // the file does not drop out of the index entirely.
         warnings.push(noTesseract);
       } else {
         const res = await ocrAdaptive(path, ocrLanguages);
@@ -336,11 +340,11 @@ export async function extractToMarkdown(
       }
     }
 
-    // Florence-2 зовётся ТОЛЬКО за описанием и только когда tesseract
-    // ничего не нашёл. Пускать его на распознавание текста смысла нет:
-    // замер показал ошибки даже на английском при 140-кратном отставании
-    // по скорости. А вот картинку без текста он описывает осмысленно —
-    // и такой файл перестаёт молча выпадать из индекса.
+    // Florence-2 is called ONLY for a description and only when
+    // tesseract found nothing. Letting it recognise text makes no
+    // sense: measurement showed errors even in English at 140 times the
+    // latency. An image without text, though, it describes sensibly —
+    // and such a file stops silently dropping out of the index.
     const { florenceDecision } = await import('./lang.ts');
     const needFlorence = ocrEngine === 'florence'
       || (ocrEngine === 'auto' && florenceDecision(text) === 'caption');
@@ -348,7 +352,7 @@ export async function extractToMarkdown(
     if (needFlorence) {
       try {
         const { runVision } = await import('./vision.ts');
-        // Принудительный режим — пробуем и OCR, иначе только описание
+        // In forced mode we try OCR as well, otherwise only a description
         const ocr = ocrEngine === 'florence'
           ? await runVision(path, 'ocr', onProgress)
           : null;
@@ -356,77 +360,78 @@ export async function extractToMarkdown(
         const parts = [ocr?.text.trim(), caption.text.trim()].filter(Boolean);
         const combined = parts.join('\n\n');
         if (combined.length > text.length) {
-          // Описание помечается явно: это НЕ текст с картинки, а пересказ
-          // её содержимого, и пользователь должен видеть разницу.
+          // A description is labelled explicitly: this is NOT text from
+          // the image but a retelling of its content, and the user has
+          // to see the difference.
           text = ocr?.text.trim()
             ? combined
-            : `[описание изображения] ${combined}`;
-          method = ocr ? 'Florence-2 (текст + описание)' : 'Florence-2 (описание)';
+            : `[image description] ${combined}`;
+          method = ocr ? 'Florence-2 (text + description)' : 'Florence-2 (description)';
         }
       } catch (e) {
-        warnings.push(`Florence-2 недоступен: ${(e as Error).message.slice(0, 80)}`);
+        warnings.push(`Florence-2 unavailable: ${(e as Error).message.slice(0, 80)}`);
       }
     }
 
-    if (text.length === 0) warnings.push('на изображении не найдено ни текста, ни описания');
-    // Для одиночного изображения координата — «с. 1»: единый формат с PDF
-    // позволяет цитировать то и другое одинаково.
+    if (text.length === 0) warnings.push('neither text nor a description found in the image');
+    // For a single image the coordinate is "p. 1": one format shared
+    // with PDFs lets both be cited the same way.
     return {
-      markdown: header(path, method || 'нет') + `## [с. 1]\n\n${text}\n`,
-      method: method || 'нет', units: text.length > 0 ? 1 : 0, warnings,
+      markdown: header(path, method || 'none') + `## [p. 1]\n\n${text}\n`,
+      method: method || 'none', units: text.length > 0 ? 1 : 0, warnings,
     };
   }
 
   if (kind === 'audio' || kind === 'video') {
-    // ffprobe проверяется наравне с ffmpeg: без него длительность молча
-    // становится нулём, и сообщение об ожидаемом времени врёт.
+    // ffprobe is checked alongside ffmpeg: without it the duration
+    // silently becomes zero, and the expected-time message lies.
     const noMedia = missingAnyTool('ffprobe', 'ffmpeg');
     if (noMedia && media !== 'skip') {
       warnings.push(noMedia);
-      return { markdown: '', method: 'пропущено', units: 0, warnings };
+      return { markdown: '', method: 'skipped', units: 0, warnings };
     }
 
     const dur = await durationOf(path);
     if (media === 'skip') {
-      // Честный отказ вместо молчаливой индексации пустого документа.
+      // An honest refusal instead of silently indexing an empty document.
       warnings.push(
-        `расшифровка пропущена (${dur.toFixed(0)} с медиа; ` +
-        `ожидаемое время ~${(dur * 4.4 / 60).toFixed(0)} мин). ` +
-        `Включите флагом --media`,
+        `transcription skipped (${dur.toFixed(0)} s of media; ` +
+        `expected time ~${(dur * 4.4 / 60).toFixed(0)} min). ` +
+        `Enable it with --media`,
       );
-      return { markdown: '', method: 'пропущено', units: 0, warnings };
+      return { markdown: '', method: 'skipped', units: 0, warnings };
     }
 
     onProgress?.(
-      `расшифровка ${dur.toFixed(0)} с, ожидание ~${(dur * 4.4 / 60).toFixed(1)} мин`,
+      `transcribing ${dur.toFixed(0)} s, expect ~${(dur * 4.4 / 60).toFixed(1)} min`,
     );
     const segs = await transcribeMedia(path, asrModel, onProgress);
     const body = segs
       .filter((s) => s.text.trim().length > 0)
       .map((s) => `## [${stamp(s.start)}–${stamp(s.end)}]\n\n${s.text.trim()}`)
       .join('\n\n');
-    if (segs.length === 0) warnings.push('речь не распознана');
+    if (segs.length === 0) warnings.push('no speech recognised');
     const method = `whisper-${asrModel}`;
     return {
       markdown: header(path, method, [
-        `длительность: ${dur.toFixed(1)} с`,
-        `сегментов: ${segs.length}`,
+        `duration: ${dur.toFixed(1)} s`,
+        `segments: ${segs.length}`,
       ]) + body + '\n',
       method, units: segs.length, warnings,
     };
   }
 
-  warnings.push(`формат ${extname(path) || '(без расширения)'} не поддерживается`);
-  return { markdown: '', method: 'нет', units: 0, warnings };
+  warnings.push(`the ${extname(path) || '(no extension)'} format is not supported`);
+  return { markdown: '', method: 'none', units: 0, warnings };
 }
 
 /**
- * Разбирает координаты обратно из MD.
- * Нужно, чтобы цитата знала свою страницу или таймкод: чанкер видит
- * только текст, а привязка живёт в заголовках.
+ * Parses the coordinates back out of the MD.
+ * Needed so a citation knows its page or timecode: the chunker sees
+ * only text, while the binding lives in the headings.
  */
 export interface Anchor {
-  /** Смещение в MD, с которого действует эта координата. */
+  /** Offset in the MD from which this coordinate applies. */
   offset: number;
   page?: number;
   startSec?: number;
@@ -436,12 +441,12 @@ export interface Anchor {
 
 export function parseAnchors(markdown: string): Anchor[] {
   const anchors: Anchor[] = [];
-  const re = /^## \[(?:с\. (\d+)|(\d\d):(\d\d)\.(\d{3})–(\d\d):(\d\d)\.(\d{3}))\]$/gm;
+  const re = /^## \[(?:p\. (\d+)|(\d\d):(\d\d)\.(\d{3})–(\d\d):(\d\d)\.(\d{3}))\]$/gm;
   let m: RegExpExecArray | null;
   while ((m = re.exec(markdown)) !== null) {
     const offset = m.index + m[0].length + 1;
     if (m[1] !== undefined) {
-      anchors.push({ offset, page: Number(m[1]), label: `с. ${m[1]}` });
+      anchors.push({ offset, page: Number(m[1]), label: `p. ${m[1]}` });
     } else {
       const start = Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
       const end = Number(m[5]) * 60 + Number(m[6]) + Number(m[7]) / 1000;
@@ -455,12 +460,13 @@ export function parseAnchors(markdown: string): Anchor[] {
 }
 
 /**
- * Координата для заданного смещения в MD.
+ * The coordinate for a given offset in the MD.
  *
- * Смещения ВНУТРИ ШАПКИ (до первого якоря) относятся к первой единице:
- * шапка описывает файл целиком, и цитата оттуда — это цитата с первой
- * страницы, а не «без координаты». Возврат undefined здесь означал бы
- * цитату, которую некуда привязать.
+ * Offsets INSIDE THE HEADER (before the first anchor) belong to the
+ * first unit: the header describes the whole file, and a citation from
+ * there is a citation from the first page, not "no coordinate".
+ * Returning undefined here would mean a citation with nothing to
+ * attach it to.
  */
 export function anchorAt(anchors: Anchor[], offset: number): Anchor | undefined {
   if (anchors.length === 0) return undefined;

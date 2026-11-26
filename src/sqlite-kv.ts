@@ -1,13 +1,13 @@
-// Хранилище KvStore поверх bun:sqlite.
+// A KvStore backed by bun:sqlite.
 //
-// Третья реализация того же контракта (наряду с memoryKv и
-// indexedDbKv), и тот же набор тестов проходит по всем трём. Логика
-// cooc и embed-cache написана ОДИН раз и работает везде: Bun получает
-// SQLite, браузер — IndexedDB.
+// The third implementation of the same contract (alongside memoryKv and
+// indexedDbKv), and the same set of tests passes against all three. The
+// cooc and embed-cache logic is written ONCE and works everywhere: Bun
+// gets SQLite, the browser gets IndexedDB.
 //
-// Лежит в src/, а не в core/: bun:sqlite вне Bun не существует, и
-// попытка проверить такой импорт из ядра честно падает с TS2307 —
-// сигнал, что файл платформенный.
+// It lives in src/ and not in core/: bun:sqlite does not exist outside
+// Bun, and trying to check such an import from the core honestly fails
+// with TS2307 — a signal that the file is platform-specific.
 
 import { Database } from 'bun:sqlite';
 import type { KvStore } from '../core/kv.mjs';
@@ -22,7 +22,7 @@ export function sqliteKv(db: Database, table = 'kv'): KvStore {
   const put = db.prepare(`INSERT OR REPLACE INTO ${table} (k, v) VALUES (?, ?)`);
   const del = db.prepare(`DELETE FROM ${table} WHERE k = ?`);
 
-  /** LIKE с экранированием: префикс может содержать % и _ */
+  /** LIKE with escaping: a prefix may contain % and _ */
   const likeOf = (prefix: string): string =>
     prefix.replace(/[\\%_]/g, (ch) => `\\${ch}`) + '%';
 

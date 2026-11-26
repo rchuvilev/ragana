@@ -1,26 +1,26 @@
-// Определение языка текста по алфавиту.
+// Detecting a text's language by its alphabet.
 //
-// ЭТОТ ФАЙЛ РАБОТАЕТ И В БРАУЗЕРЕ, И В BUN: ни одного платформенного
-// вызова. Типы заданы через JSDoc, поэтому tsc --checkJs проверяет его
-// наравне с остальным ядром, а браузер грузит как есть, без сборки.
-// src/lang.ts — тонкая обёртка, реэкспортирующая этот модуль.
+// THIS FILE RUNS BOTH IN THE BROWSER AND IN BUN: not a single platform
+// call. Types are given through JSDoc, so tsc --checkJs checks it along
+// with the rest of the core, while the browser loads it as it is, with
+// no build. src/lang.ts is a thin wrapper that re-exports this module.
 //
-// ЗАЧЕМ: Florence-2 обучен на английских корпусах и на кириллице даёт
-// нечитаемый результат. ЗАМЕРЕНО на одной и той же картинке:
-//   tesseract  «Франшиза составляет 300 евро»        0.6 с
-//   Florence-2 «ОРОчНИЯЯ СОспостивел ЗО ЕРо»        91.7 с
-// И даже на английском он ошибается: «Deductible is 300 euro per claim»
-// превратилось в «Deutscible is 30 euro per chaim» за 86 с, тогда как
-// tesseract отработал точно.
+// WHY: Florence-2 was trained on English corpora and produces
+// unreadable output on Cyrillic. MEASURED on one and the same image:
+//   tesseract  "Франшиза составляет 300 евро"        0.6 s
+//   Florence-2 "ОРОчНИЯЯ СОспостивел ЗО ЕРо"        91.7 s
+// And even in English it errs: "Deductible is 300 euro per claim"
+// turned into "Deutscible is 30 euro per chaim" in 86 s, while
+// tesseract got it exactly right.
 //
-// Вывод: Florence-2 НЕ годится как OCR ни для какого языка. Его
-// единственная настоящая ниша — ОПИСАНИЕ изображений без текста, где
-// tesseract возвращает пустоту (проверено: картинка с фигурами -> «синий
-// круг слева, красный прямоугольник справа»).
+// Conclusion: Florence-2 is NOT suitable as an OCR for any language.
+// Its only real niche is DESCRIBING images without text, where
+// tesseract returns nothing (verified: an image with shapes -> "a blue
+// circle on the left, a red rectangle on the right").
 //
-// Определение языка нужно не для выбора OCR, а для выбора ЯЗЫКОВ
-// tesseract: передавать ему все 66 сразу нельзя — это замедляет
-// распознавание в разы и роняет точность.
+// Language detection is needed not to choose the OCR but to choose
+// tesseract's LANGUAGES: handing it all 66 at once is not an option —
+// it slows recognition down several times over and hurts accuracy.
 
 /**
  * @typedef {object} ScriptProfile
@@ -29,13 +29,13 @@
  * @property {number} cjk
  * @property {number} arabic
  * @property {number} other
- * @property {number} letters сколько букв всего посчитано
+ * @property {number} letters how many letters were counted in total
  */
 
 /**
- * Считает доли письменностей. Небуквенные символы (цифры, пунктуация,
- * пробелы) игнорируются: в таблице цифр больше, чем букв, и они
- * исказили бы картину.
+ * Counts the shares of the scripts. Non-letter characters (digits,
+ * punctuation, spaces) are ignored: a table has more digits than
+ * letters, and they would distort the picture.
  */
 /**
  * @param {string} text
@@ -45,7 +45,7 @@ export function scriptProfile(text) {
   let cyr = 0, lat = 0, cjk = 0, ara = 0, oth = 0;
   for (const ch of text) {
     const c = ch.codePointAt(0) ?? 0;
-    // Пропускаем всё, что не буква
+    // Skip everything that is not a letter
     if (!/\p{L}/u.test(ch)) continue;
     if ((c >= 0x0400 && c <= 0x04ff) || (c >= 0x0500 && c <= 0x052f)) cyr++;
     else if ((c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)
@@ -70,14 +70,15 @@ export function scriptProfile(text) {
 }
 
 /**
- * Преимущественно латиница?
+ * Predominantly Latin?
  *
- * Порог 0.85, а не 1.0: в английском тексте встречаются единичные
- * кириллические символы (имена, цитаты), и жёсткое равенство
- * отбраковывало бы нормальные документы.
+ * The threshold is 0.85 and not 1.0: English text contains the odd
+ * Cyrillic character (names, quotations), and a strict equality would
+ * reject perfectly normal documents.
  *
- * При менее чем 20 буквах ответ отрицательный: на обрывке в пару слов
- * определять язык бессмысленно, а ошибка здесь дороже отказа.
+ * With fewer than 20 letters the answer is negative: detecting a
+ * language from a scrap of a couple of words is pointless, and a
+ * mistake here costs more than a refusal.
  */
 /**
  * @param {string} text
@@ -90,15 +91,15 @@ export function isMostlyLatin(text) {
 }
 
 /**
- * Языки tesseract по профилю письменностей.
+ * tesseract languages from the script profile.
  *
- * Передавать tesseract все 66 языков нельзя: каждый добавленный язык
- * замедляет распознавание и увеличивает шанс неверной подстановки
- * похожих букв. Поэтому выбираем по алфавиту — это дёшево и надёжнее,
- * чем угадывать конкретный язык.
+ * Handing tesseract all 66 languages is not an option: every added
+ * language slows recognition down and raises the chance of wrongly
+ * substituting similar-looking letters. So we choose by alphabet —
+ * that is cheap and more reliable than guessing the exact language.
  *
- * @param hint текст-подсказка (имя файла, соседние документы) или ''
- * @param fallback что использовать, когда подсказки нет
+ * @param hint a hint text (file name, neighbouring documents) or ''
+ * @param fallback what to use when there is no hint
  */
 /**
  * @param {string} hint
@@ -109,17 +110,18 @@ export function tesseractLangs(hint, fallback = 'rus+eng') {
   const p = scriptProfile(hint);
   if (p.letters < 10) return fallback;
 
-  // 🔴 ДОМИНИРУЮЩАЯ письменность забирает набор себе.
+  // 🔴 THE DOMINANT script takes the whole set for itself.
   //
-  // Порог 0.15 на каждый алфавит не работает: tesseract с набором
-  // rus+eng подменяет латиницу похожей кириллицей, и его же вывод
-  // выглядит «двуязычным». Замер: «Deductible is 300 euro per claim»
-  // распозналось как «Deductible 15 300 еиго рег claim» — 32% кириллицы
-  // при том, что на картинке её НЕТ ВООБЩЕ. Сужение по такому профилю
-  // оставляло бы rus+eng и закрепляло ошибку.
+  // A 0.15 threshold per alphabet does not work: tesseract with the
+  // rus+eng set replaces Latin with similar-looking Cyrillic, and its
+  // own output then looks "bilingual". Measured: "Deductible is 300
+  // euro per claim" was recognised as "Deductible 15 300 еиго рег
+  // claim" — 32% Cyrillic when there is NONE AT ALL in the image.
+  // Narrowing by such a profile would keep rus+eng and cement the
+  // error.
   //
-  // Поэтому: если один алфавит занимает 60% и больше — выбираем только
-  // его. Смешанные наборы остаются для действительно двуязычных текстов.
+  // Hence: when one alphabet takes 60% or more, we pick only it. Mixed
+  // sets remain for genuinely bilingual texts.
   /** @type {Array<[number, string]>} */
   const scripts = [
     [p.cyrillic, 'rus'],
@@ -137,21 +139,19 @@ export function tesseractLangs(hint, fallback = 'rus+eng') {
 }
 
 /**
- * Стоит ли звать Florence-2 для этого изображения.
+ * Whether Florence-2 is worth calling for this image.
  *
- * Решение принимается ПО РЕЗУЛЬТАТУ tesseract, а не по языку исходника:
- * язык картинки заранее неизвестен, а вот пустой результат распознавания
- * — точный признак того, что текста на ней нет.
+ * The decision is made FROM TESSERACT'S RESULT and not from the
+ * source's language: the image's language is unknown in advance, while
+ * an empty recognition result is an exact sign that there is no text on
+ * it.
  *
- * @param ocrText что вернул tesseract
- * @returns 'skip' | 'caption' — описание, OCR через Florence-2 не нужен
- */
-/**
- * @param {string} ocrText что вернул tesseract
- * @returns {'skip' | 'caption'}
+ * @param {string} ocrText what tesseract returned
+ * @returns {'skip' | 'caption'} a description; OCR through Florence-2
+ *          is not needed
  */
 export function florenceDecision(ocrText) {
-  // Если tesseract что-то нашёл — Florence-2 не улучшит, а испортит:
-  // замерено, что он ошибается даже на чистом английском.
+  // When tesseract found something, Florence-2 will not improve it but
+  // spoil it: it was measured erring even on pure English.
   return ocrText.trim().length >= 10 ? 'skip' : 'caption';
 }

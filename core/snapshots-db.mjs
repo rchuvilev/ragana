@@ -1,21 +1,24 @@
-// Хранилище ФС-снимков по таймстемпу.
+// Storage of filesystem snapshots by timestamp.
 //
-// ПОЧЕМУ ОТДЕЛЬНАЯ ТАБЛИЦА, НО НЕ ОТДЕЛЬНАЯ БД:
-// IndexedDB не умеет транзакцию поверх ДВУХ баз. Если снимки живут в своей
-// базе, то «снимок записан» и «индекс обновлён» не могут быть атомарны:
-// процесс убит между ними (на Android — обычное дело, WebView выгружают
-// в фоне) => снимок утверждает, что файлы проиндексированы, а чанков нет.
-// Индекс тихо испорчен и чинится только полной пересборкой.
-// Один store в общей БД => обе записи идут одной транзакцией.
+// WHY A SEPARATE TABLE BUT NOT A SEPARATE DATABASE:
+// IndexedDB cannot run a transaction across TWO databases. If snapshots
+// lived in their own database, "the snapshot is written" and "the index
+// is updated" could not be atomic: the process gets killed between them
+// (on Android that is routine, WebViews are evicted in the background)
+// => the snapshot claims the files are indexed while there are no
+// chunks. The index is quietly corrupted and can only be fixed by a
+// full rebuild. One store in the shared database => both writes go in
+// one transaction.
 //
-// Снимок хранится как ОДНА запись со всем списком файлов, а не строка на
-// файл: снимок читается и пишется всегда целиком, а 5000 put() на телефоне
-// стоят секунды против миллисекунд на один объект.
+// A snapshot is stored as ONE record holding the whole file list rather
+// than a row per file: a snapshot is always read and written whole, and
+// 5000 put() calls on a phone cost seconds against milliseconds for a
+// single object.
 
 export const SNAPSHOTS = 'snapshots';
 
 /**
- * Структура снимка. files: Map -> простой объект для structured clone.
+ * The snapshot structure. files: Map -> a plain object for structured clone.
  * @param {string} root
  * @param {Map<string, import('../types/index.js').FileEntry>} filesMap
  * @param {{ts?: number, note?: string}} [opts]
@@ -39,7 +42,7 @@ export function makeSnapshot(root, filesMap, { ts = Date.now(), note = '' } = {}
 }
 
 /**
- * Обратно в Map для diffSnapshots.
+ * Back into a Map for diffSnapshots.
  * @param {import('../types/index.js').Snapshot | null | undefined} snap
  * @returns {Map<string, import('../types/index.js').FileEntry>}
  */
@@ -53,11 +56,11 @@ export function snapshotToMap(snap) {
   return m;
 }
 
-// ЗАПРОС и ТРАНЗАКЦИЯ завершаются РАЗНЫМИ событиями: у IDBRequest это
-// onsuccess, у IDBTransaction — oncomplete. Один общий promisify(tx)
-// вешался навсегда (onsuccess у транзакции не наступает никогда), и
-// node:test сообщал об этом как 'Promise resolution is still pending',
-// печатая при этом '# fail 0'. Поэтому две отдельные функции.
+// A REQUEST and a TRANSACTION finish with DIFFERENT events: for an
+// IDBRequest that is onsuccess, for an IDBTransaction oncomplete. One
+// shared promisify(tx) hung forever (a transaction's onsuccess never
+// fires), and node:test reported that as 'Promise resolution is still
+// pending' while printing '# fail 0'. Hence two separate functions.
 /**
  * @template T
  * @param {IDBRequest<T>} req
@@ -77,7 +80,7 @@ const txDone = (tx) =>
   new Promise((res, rej) => {
     tx.oncomplete = () => res();
     tx.onerror = () => rej(tx.error);
-    tx.onabort = () => rej(tx.error || new Error('транзакция отменена'));
+    tx.onabort = () => rej(tx.error || new Error('transaction aborted'));
   });
 
 export class SnapshotLog {
@@ -87,7 +90,7 @@ export class SnapshotLog {
   }
 
   /**
-   * Вызывается из onupgradeneeded общей БД.
+   * Called from the shared database's onupgradeneeded.
    * @param {IDBDatabase} db
    */
   static upgrade(db) {
@@ -108,7 +111,7 @@ export class SnapshotLog {
   }
 
   /**
-   * Самый свежий снимок для корня, либо null.
+   * The most recent snapshot for the root, or null.
    * @param {string} root
    * @returns {Promise<import('../types/index.js').Snapshot | null>}
    */
@@ -131,7 +134,7 @@ export class SnapshotLog {
   }
 
   /**
-   * История без тяжёлого files — для списка в интерфейсе.
+   * The history without the heavy files field — for a list in the interface.
    * @param {string} root
    * @param {number} [limit]
    * @returns {Promise<import('../types/index.js').SnapshotMeta[]>}
@@ -148,13 +151,13 @@ export class SnapshotLog {
   }
 
   /**
-   * Оставить N последних снимков корня. Снимки нужны для diff и разбора
-   * «что поменялось вчера», но неограниченная история — это утечка:
-   * каждый снимок весит ~100 байт на файл.
+   * Keep the N latest snapshots of a root. Snapshots are needed for
+   * diffs and for working out "what changed yesterday", but unbounded
+   * history is a leak: every snapshot weighs ~100 bytes per file.
    *
    * @param {string} root
    * @param {number} [keep]
-   * @returns {Promise<number>} сколько удалено
+   * @returns {Promise<number>} how many were removed
    */
   async prune(root, keep = 10) {
     const tx = this.db.transaction([SNAPSHOTS], 'readwrite');

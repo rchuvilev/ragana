@@ -1,13 +1,14 @@
-// Service worker расширения.
+// The extension's service worker.
 //
-// Делает ровно одно: открывает приложение в полноценной вкладке по клику
-// на иконку. Во всплывающем окне работать нельзя — оно закрывается при
-// потере фокуса, а индексация идёт минутами, и её прерывание на середине
-// оставило бы индекс рассогласованным со снимком.
+// It does exactly one thing: opens the app in a full tab when the icon
+// is clicked. Working inside a popup is impossible — it closes when it
+// loses focus, while indexing runs for minutes, and interrupting it
+// halfway would leave the index out of sync with the snapshot.
 //
-// Вся работа идёт на странице app.html, а не здесь: service worker в MV3
-// выгружается через ~30 секунд простоя, что несовместимо с долгой
-// индексацией. IndexedDB при этом общая, так что состояние не теряется.
+// All the work happens on the app.html page rather than here: an MV3
+// service worker is evicted after ~30 seconds of idling, which is
+// incompatible with long indexing. IndexedDB is shared, so no state is
+// lost.
 
 chrome.action.onClicked.addListener(async () => {
   const url = chrome.runtime.getURL('app.html');

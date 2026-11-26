@@ -13,14 +13,14 @@ const PNG = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a);
 /** @param {string} s */
 const utf8 = (s) => new TextEncoder().encode(s);
 
-test('sniff опознаёт основные сигнатуры', () => {
+test('sniff recognises the main signatures', () => {
   assert.equal(sniff(PDF), 'pdf');
   assert.equal(sniff(JPEG), 'jpeg');
   assert.equal(sniff(PNG), 'png');
-  assert.equal(sniff(utf8('просто текст')), null, 'у текста нет сигнатуры');
+  assert.equal(sniff(utf8('просто текст')), null, 'text has no signature');
 });
 
-test('sniff с ненулевым смещением (webp/heic)', () => {
+test('sniff with a non-zero offset (webp/heic)', () => {
   const webp = new Uint8Array(16);
   webp.set(utf8('RIFF'), 0);
   webp.set(utf8('WEBP'), 8);
@@ -30,7 +30,7 @@ test('sniff с ненулевым смещением (webp/heic)', () => {
   assert.equal(sniff(heic), 'heic');
 });
 
-test('sniff не читает за границу короткого буфера', () => {
+test('sniff does not read past the end of a short buffer', () => {
   assert.doesNotThrow(() => sniff(bytes(0x25)));
   assert.equal(sniff(bytes(0x25)), null);
   assert.equal(sniff(new Uint8Array(0)), null);
@@ -40,43 +40,43 @@ test('extOf', () => {
   assert.equal(extOf('a/b/doc.PDF'), 'pdf');
   assert.equal(extOf('скан.jpeg'), 'jpeg');
   assert.equal(extOf('noext'), '');
-  assert.equal(extOf('.hidden'), '', 'точка в начале — не расширение');
+  assert.equal(extOf('.hidden'), '', 'a leading dot is not an extension');
   assert.equal(extOf('a.tar.gz'), 'gz');
 });
 
-test('содержимое ПЕРЕВЕШИВАЕТ расширение', () => {
-  // главный сценарий: PDF, присланный как .txt
+test('content OUTWEIGHS the extension', () => {
+  // the main scenario: a PDF sent as a .txt
   assert.equal(detect('письмо.txt', PDF), 'pdf');
   assert.equal(detect('скан.pdf', JPEG), 'jpeg');
 });
 
-test('файл без расширения опознаётся по содержимому', () => {
-  // Android SAF часто отдаёт `document(1)` без расширения
+test('a file with no extension is recognised by content', () => {
+  // Android SAF often hands over `document(1)` with no extension
   assert.equal(detect('document(1)', PDF), 'pdf');
   assert.equal(detect('document(1)', utf8('привет мир')), 'text');
 });
 
-test('расширение используется, когда байтов нет', () => {
+test('the extension is used when there are no bytes', () => {
   assert.equal(detect('a.pdf', null), 'pdf');
   assert.equal(detect('a.md', null), 'text');
   assert.equal(detect('a.xyz', null), 'unknown');
 });
 
-test('looksLikeText: кириллица в UTF-8 — текст, бинарь — нет', () => {
+test('looksLikeText: Cyrillic in UTF-8 is text, a binary is not', () => {
   assert.equal(looksLikeText(utf8('Привет, мир! Это текст.')), true);
-  assert.equal(looksLikeText(bytes(0, 1, 2, 3)), false, 'нулевой байт');
-  assert.equal(looksLikeText(new Uint8Array(0)), true, 'пустой файл');
-  const noisy = new Uint8Array(100).fill(7); // управляющие символы
+  assert.equal(looksLikeText(bytes(0, 1, 2, 3)), false, 'a zero byte');
+  assert.equal(looksLikeText(new Uint8Array(0)), true, 'an empty file');
+  const noisy = new Uint8Array(100).fill(7); // control characters
   assert.equal(looksLikeText(noisy), false);
 });
 
-test('классификация по видам', () => {
+test('classification by kind', () => {
   assert.equal(formatInfo('text').kind, KIND.text);
   assert.equal(formatInfo('pdf').kind, KIND.pdf);
   assert.equal(formatInfo('jpeg').kind, KIND.image);
-  assert.equal(formatInfo('jpeg').ocr, true, 'картинка требует OCR');
-  assert.equal(formatInfo('pdf').ocr, 'fallback', 'PDF — OCR только при отсутствии текста');
-  assert.equal(formatInfo('чего-то').kind, KIND.unknown, 'неизвестный формат безопасен');
+  assert.equal(formatInfo('jpeg').ocr, true, 'an image requires OCR');
+  assert.equal(formatInfo('pdf').ocr, 'fallback', 'a PDF needs OCR only when there is no text');
+  assert.equal(formatInfo('something').kind, KIND.unknown, 'an unknown format is safe');
 });
 
 test('isSupported', () => {
@@ -86,36 +86,36 @@ test('isSupported', () => {
   assert.equal(isSupported('unknown'), false);
 });
 
-test('needsReparse: нет прошлой записи -> разбирать', () => {
+test('needsReparse: no previous record -> reparse', () => {
   assert.equal(needsReparse({ hash: 'H', format: 'pdf' }, null), true);
 });
 
-test('needsReparse: другой хэш -> разбирать', () => {
+test('needsReparse: a different hash -> reparse', () => {
   assert.equal(
     needsReparse({ hash: 'H2', format: 'pdf' },
                  { hash: 'H1', parserVersion: 1 }), true);
 });
 
-test('🔴 needsReparse: НОВЫЙ ПАРСЕР при том же хэше -> разбирать', () => {
-  // Это и есть причина существования parserVersion: содержимое файла
-  // не менялось, поэтому хэш прежний, и diff сказал бы «работы нет».
-  // Индекс остался бы навсегда построен старым парсером.
+test('🔴 needsReparse: A NEWER PARSER with the same hash -> reparse', () => {
+  // This is exactly why parserVersion exists: the file's content did
+  // not change, so the hash is the same and the diff would say "no
+  // work". The index would stay built by the old parser forever.
   /** @type {{hash: string, parserVersion: number}} */
   const prev = { hash: 'H', parserVersion: 0 };
   assert.equal(parserVersionFor('pdf'), 1);
   assert.equal(needsReparse({ hash: 'H', format: 'pdf' }, prev), true);
 });
 
-test('needsReparse: всё совпало -> НЕ разбирать', () => {
+test('needsReparse: everything matches -> do NOT reparse', () => {
   const prev = { hash: 'H', parserVersion: parserVersionFor('pdf') };
   assert.equal(needsReparse({ hash: 'H', format: 'pdf' }, prev), false);
 });
 
-test('🔴 ядро знает аудио и видео (расхождение с платформой)', () => {
-  // Раньше эти форматы были ТОЛЬКО в src/extract.ts, и веб-версия
-  // классифицировала mp3 как 'unknown' — вместо внятного «расшифровка
-  // доступна в десктопной версии» пользователь видел «формат не
-  // поддерживается». Должна быть ОДНА таблица форматов, а не две.
+test('🔴 the core knows audio and video (a divergence from the platform)', () => {
+  // These formats used to live ONLY in src/extract.ts, and the web
+  // version classified mp3 as 'unknown' — instead of a clear
+  // "transcription is available in the desktop version" the user saw
+  // "format not supported". There has to be ONE format table, not two.
   assert.equal(detect('запись.mp3', null), 'audio');
   assert.equal(detect('лекция.mp4', null), 'video');
   assert.equal(formatInfo('audio').kind, KIND.audio);

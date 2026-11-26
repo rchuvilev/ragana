@@ -1,27 +1,29 @@
-// Словарь совместной встречаемости — версия для ядра.
+// The co-occurrence vocabulary — the core version.
 //
-// Та же логика, что в src/cooccurrence.ts, но поверх контракта KvStore
-// вместо bun:sqlite. Благодаря этому работает и в браузере, где SQLite
-// нет: Bun подставляет SQLite-хранилище, браузер — IndexedDB.
+// The same logic as in src/cooccurrence.ts, but on top of the KvStore
+// contract instead of bun:sqlite. That is what makes it work in the
+// browser too, where there is no SQLite: Bun substitutes the SQLite
+// store, the browser IndexedDB.
 //
-// 🔴 ЗАМЕР НА МАЛОМ КОРПУСЕ ОПРОВЕРГ ОЖИДАНИЕ (11 вопросов, 21 фрагмент,
-// 287 терминов):
-//   без расширения              R@1 7/11  MRR 0.82
-//   правила (эвристика)         R@1 9/11  MRR 0.89
-//   правила + словарь корпуса   R@1 8/11  MRR 0.85  <- ХУЖЕ
-// Причина: на таком объёме статистика не отличает термин от служебного
-// слова, и словарь добавлял «составляет», «предоставляется» — они правда
-// стоят рядом, но не сужают поиск, а размывают запрос.
-// Поэтому словарь включается явным флагом, а не по умолчанию.
+// 🔴 MEASUREMENT ON A SMALL CORPUS REFUTED THE EXPECTATION (11
+// questions, 21 chunks, 287 terms):
+//   no expansion                 R@1 7/11  MRR 0.82
+//   rules (heuristic)            R@1 9/11  MRR 0.89
+//   rules + corpus vocabulary    R@1 8/11  MRR 0.85  <- WORSE
+// The reason: at that volume the statistics cannot tell a term from a
+// function word, and the vocabulary kept adding "amounts to", "is
+// provided" — they really do stand nearby, but instead of narrowing the
+// search they blur the query.
+// So the vocabulary is enabled by an explicit flag, not by default.
 
 import { analyze } from './lexical.mjs';
 import { packJson, unpackJson } from './kv.mjs';
 
-/** Префиксы ключей: одно хранилище делится между подсистемами. */
+/** Key prefixes: one store is shared between subsystems. */
 const P_PAIR = 'cooc:p:';
 const P_FREQ = 'cooc:f:';
 
-/** Термины, которые не несут смысла и только зашумляют связи. */
+/** Terms that carry no meaning and only add noise to the links. */
 const STOP = new Set([
   'и', 'в', 'на', 'с', 'по', 'не', 'а', 'о', 'от', 'за', 'из', 'к', 'до',
   'для', 'при', 'или', 'что', 'как', 'то', 'же', 'бы', 'ли', 'все', 'это',
@@ -32,25 +34,26 @@ const STOP = new Set([
 /**
  * @typedef {object} Related
  * @property {string} term
- * @property {number} score насколько сильно связан: 0..1
+ * @property {number} score how strongly it is linked: 0..1
  */
 
 export class Cooc {
   /** @param {import('./kv.mjs').KvStore} kv */
   constructor(kv) {
     this.kv = kv;
-    /** @type {Map<string, number>} накопленные пары до сброса */
+    /** @type {Map<string, number>} pairs accumulated before the flush */
     this.pendingPairs = new Map();
-    /** @type {Map<string, number>} накопленные частоты */
+    /** @type {Map<string, number>} accumulated frequencies */
     this.pendingFreq = new Map();
   }
 
   /**
-   * Учитывает один фрагмент.
+   * Accounts for one chunk.
    *
-   * Окно — весь фрагмент: они и так режутся по предложениям, то есть
-   * представляют связную мысль. Пары хранятся в ОБЕ стороны, иначе
-   * запрос «что рядом с X» зависел бы от порядка в паре.
+   * The window is the whole chunk: they are cut along sentences anyway,
+   * i.e. they represent one coherent thought. Pairs are stored BOTH
+   * WAYS, otherwise the query "what stands next to X" would depend on
+   * the order within the pair.
    *
    * @param {string} text
    */
@@ -75,10 +78,10 @@ export class Cooc {
   }
 
   /**
-   * Записывает накопленное.
+   * Writes what has accumulated.
    *
-   * Пачкой, а не по паре: на документ приходятся тысячи пар, и
-   * пооперационная запись в IndexedDB — это секунды.
+   * In a batch rather than pair by pair: a document yields thousands of
+   * pairs, and per-operation writes to IndexedDB cost seconds.
    *
    * @returns {Promise<void>}
    */
@@ -103,10 +106,11 @@ export class Cooc {
   }
 
   /**
-   * Термины, часто встречающиеся рядом с данным.
+   * Terms that frequently occur next to the given one.
    *
-   * Оценка — доля совместных появлений count(a,b)/count(a), а не PMI:
-   * PMI переоценивает редкие пары, а нам нужны устойчивые сочетания.
+   * The score is the share of joint appearances count(a,b)/count(a) and
+   * not PMI: PMI overvalues rare pairs, while we need stable
+   * combinations.
    *
    * @param {string} term
    * @param {number} [limit]
@@ -119,7 +123,7 @@ export class Cooc {
 
     const ownRaw = await this.kv.get(P_FREQ + stemmed);
     const own = ownRaw ? Number(unpackJson(ownRaw)) : 0;
-    // Термин, встреченный один-два раза, даёт случайные связи
+    // A term seen once or twice produces accidental links
     if (own < 3) return [];
 
     /** @type {Related[]} */
@@ -135,7 +139,7 @@ export class Cooc {
   }
 
   /**
-   * Расширяет запрос терминами из корпуса.
+   * Expands a query with terms from the corpus.
    *
    * @param {string} query
    * @param {number} [perTerm]

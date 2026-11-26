@@ -1,16 +1,18 @@
-// Применимы ли идеи Strata к ragana? Проверяем ЗАМЕРОМ, а не рассуждением.
+// Do Strata's ideas apply to ragana? We check BY MEASUREMENT, not by
+// reasoning.
 //
-// Strata решает: модель 94 ГБ не влезает в 12-24 ГБ VRAM. Приёмы:
-//   1. адаптивный кэш «горячего» по частоте использования
-//   2. параллельная работа GPU и CPU вместо ожидания
-//   3. spec-decoding (черновик + проверка) — только для генерации
-//   4. чтение большими кусками (8192 токена за раз)
+// Strata solves this: a 94 GB model does not fit into 12-24 GB of VRAM.
+// Its techniques:
+//   1. an adaptive cache of the hot parts by usage frequency
+//   2. running GPU and CPU in parallel instead of waiting
+//   3. speculative decoding (a draft + a check) — only for generation
+//   4. reading in large blocks (8192 tokens at a time)
 //
-// У нас другая задача: модель 113 МБ влезает целиком. Значит прямого
-// переноса нет. Но три вопроса стоит проверить:
-//   A. сколько стоит ПОВТОРНАЯ загрузка модели между запусками CLI
-//   B. даёт ли батчинг выигрыш (аналог «чтения большими кусками»)
-//   C. сколько в реальном корпусе ПОВТОРЯЮЩИХСЯ текстов (кэш по хэшу)
+// Our task is different: a 113 MB model fits whole. So there is no
+// direct transfer. But three questions are worth checking:
+//   A. how much a REPEATED model load between CLI runs costs
+//   B. whether batching gives a win (the analogue of "large blocks")
+//   C. how many REPEATED texts a real corpus has (a hash cache)
 
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -55,17 +57,17 @@ async function makeEmbedder(numThreads) {
 const texts = Array.from({ length: 32 }, (_, i) =>
   `passage: Фрагмент номер ${i} про страховой случай, франшизу и порядок выплаты возмещения.`);
 
-console.log('=== A. СТОИМОСТЬ ЗАГРУЗКИ МОДЕЛИ (главная цель кэширования)');
+console.log('=== A. THE COST OF LOADING THE MODEL (the main target of caching)');
 const t0 = Date.now();
 const ex = await makeEmbedder(1);
 const loadMs = Date.now() - t0;
-console.log(`   загрузка: ${(loadMs / 1000).toFixed(1)} с`);
+console.log(`   loading: ${(loadMs / 1000).toFixed(1)} s`);
 
-// прогрев
-await ex(['query: прогрев'], { pooling: 'mean', normalize: true });
+// warm-up
+await ex(['query: warm-up'], { pooling: 'mean', normalize: true });
 
-console.log('\n=== B. БАТЧИНГ: даёт ли выигрыш обработка пачкой');
-console.log('   размер | всего мс | мс/текст');
+console.log('\n=== B. BATCHING: does processing in a batch give a win');
+console.log('   size   | total ms | ms per text');
 for (const batch of [1, 2, 4, 8, 16, 32]) {
   const slice = texts.slice(0, batch);
   const t = Date.now();
@@ -74,19 +76,19 @@ for (const batch of [1, 2, 4, 8, 16, 32]) {
   console.log(`   ${String(batch).padStart(6)} | ${String(ms).padStart(8)} | ${(ms / batch).toFixed(0).padStart(8)}`);
 }
 
-console.log('\n=== C. ПОТОКИ: numThreads>1 в Node');
+console.log('\n=== C. THREADS: numThreads>1 in Node');
 for (const th of [1, 2, 4]) {
   try {
     const e2 = await makeEmbedder(th);
-    await e2(['query: прогрев'], { pooling: 'mean', normalize: true });
+    await e2(['query: warm-up'], { pooling: 'mean', normalize: true });
     const t = Date.now();
     await e2(texts.slice(0, 8), { pooling: 'mean', normalize: true });
-    console.log(`   threads=${th}: ${Date.now() - t} мс на 8 текстов`);
+    console.log(`   threads=${th}: ${Date.now() - t} ms for 8 texts`);
   } catch (e) {
-    console.log(`   threads=${th}: ОШИБКА ${String(e.message).slice(0, 60)}`);
+    console.log(`   threads=${th}: ERROR ${String(e.message).slice(0, 60)}`);
   }
 }
 
-console.log(`\nВЫВОД: загрузка ${(loadMs / 1000).toFixed(1)} с — это столько же,`);
-console.log(`сколько ${Math.round(loadMs / 205)} эмбеддингов. Для CLI, который`);
-console.log('запускается на каждый поиск, это доминирующая стоимость.');
+console.log(`\nCONCLUSION: loading takes ${(loadMs / 1000).toFixed(1)} s — as much as`);
+console.log(`${Math.round(loadMs / 205)} embeddings. For a CLI that starts up for`);
+console.log('every search, that is the dominant cost.');

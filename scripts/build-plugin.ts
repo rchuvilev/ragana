@@ -1,13 +1,14 @@
 #!/usr/bin/env bun
-// Сборка плагина Claude Code: bun scripts/build-plugin.ts -> dist-plugin/
+// Building the Claude Code plugin: bun scripts/build-plugin.ts -> dist-plugin/
 //
-// Формат повторяет claude-plugin-grimoire: .claude-plugin/plugin.json,
-// бинари, запускатель. Сверх того кладутся скилл и MCP-сервер — через
-// них ragana становится инструментом, который модель вызывает сама.
+// The format follows claude-plugin-grimoire: .claude-plugin/plugin.json,
+// the binaries, the launcher. On top of that a skill and an MCP server
+// are added — through them ragana becomes a tool the model invokes by
+// itself.
 //
-// Зачем MCP, когда есть CLI: модель не должна разбирать текстовый вывод
-// и угадывать формат. MCP даёт типизированный контракт — запрос на входе,
-// структурированные цитаты с координатами на выходе.
+// Why MCP when there is a CLI: a model should not have to parse text
+// output and guess its format. MCP gives a typed contract — a question
+// on the input, structured citations with coordinates on the output.
 
 import { chmod, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -19,12 +20,12 @@ const check = process.argv.includes('--check');
 const all = process.argv.includes('--all');
 const ver = await version();
 
-say(`сборка плагина -> dist-plugin${check ? ' (только проверка)' : ''}`);
+say(`building the plugin -> dist-plugin${check ? ' (check only)' : ''}`);
 
 if (!check) await ensureVendor();
 const dist = await freshDist('dist-plugin');
 
-// --- бинари ---
+// --- the binaries ---
 const BINARIES: Record<string, string> = {
   'mac:intel': 'ragana-mac-intel',
   'mac:silicon': 'ragana-mac',
@@ -52,12 +53,12 @@ if (!check) {
   }
 }
 
-// --- манифест плагина ---
+// --- the plugin manifest ---
 await mkdir(join(dist, '.claude-plugin'), { recursive: true });
 await Bun.write(join(dist, '.claude-plugin', 'plugin.json'), JSON.stringify({
   name: 'ragana',
   display_name: 'ragana',
-  description: 'Локальный RAG по вашим документам: поиск с цитатами, указанием страницы и таймкода. Всё работает офлайн.',
+  description: 'Local RAG over your documents: search with citations, page numbers and timecodes. Everything works offline.',
   version: ver,
   license: 'MIT',
   author: { name: 'HexStack', email: 'hexstack.app+support@gmail.com' },
@@ -70,9 +71,10 @@ await Bun.write(join(dist, '.claude-plugin', 'plugin.json'), JSON.stringify({
   mcpServers: './.mcp.json',
 }, null, 2));
 
-// --- MCP-сервер ---
-// Регистрируется через сам бинарь: отдельный процесс-сервер не нужен,
-// режим --mcp поднимает stdio-транспорт внутри того же исполняемого файла.
+// --- the MCP server ---
+// Registered through the binary itself: no separate server process is
+// needed, the --mcp mode raises the stdio transport inside the very
+// same executable.
 await Bun.write(join(dist, '.mcp.json'), JSON.stringify({
   mcpServers: {
     ragana: {
@@ -83,51 +85,51 @@ await Bun.write(join(dist, '.mcp.json'), JSON.stringify({
   },
 }, null, 2));
 
-// --- запускатель ---
+// --- the launcher ---
 await copy(join(ROOT, 'templates', 'launcher-plugin.js'), join(dist, 'launcher.js'));
 await chmod(join(dist, 'launcher.js'), 0o755);
 
-// --- команды ---
+// --- the commands ---
 await mkdir(join(dist, 'commands'), { recursive: true });
 
 await Bun.write(join(dist, 'commands', 'index.md'), [
   '---',
-  'description: Проиндексировать папку документов ragana',
+  'description: Index the ragana documents folder',
   '---',
   '',
-  'Запусти индексацию локальной базы документов:',
+  'Run the indexing of the local document base:',
   '',
   '```sh',
   'node "${CLAUDE_PLUGIN_ROOT}/launcher.js" --index',
   '```',
   '',
-  'Индексируются только новые и изменённые файлы — реестр хранит хэши.',
-  'Для аудио и видео добавь `--media` (расшифровка идёт долго: примерно',
-  'вчетверо дольше самой записи).',
+  'Only new and changed files are indexed — the registry stores hashes.',
+  'For audio and video add `--media` (transcription is slow: roughly four',
+  'times the length of the recording).',
   '',
 ].join('\n'));
 
 await Bun.write(join(dist, 'commands', 'search.md'), [
   '---',
-  'description: Найти ответ в локальных документах ragana',
-  'argument-hint: <вопрос>',
+  'description: Find an answer in the local ragana documents',
+  'argument-hint: <question>',
   '---',
   '',
-  'Найди в локальной базе документов ответ на вопрос: $ARGUMENTS',
+  'Find the answer to this question in the local document base: $ARGUMENTS',
   '',
   '```sh',
   'node "${CLAUDE_PLUGIN_ROOT}/launcher.js" --search "$ARGUMENTS" --json',
   '```',
   '',
-  'В ответе: дословные цитаты, путь к файлу и координата (страница либо',
-  'таймкод). Опирайся ТОЛЬКО на эти цитаты и указывай источник каждой.',
-  'Если цитат нет — так и скажи, не додумывай.',
+  'The answer carries verbatim citations, the file path and a coordinate',
+  '(a page or a timecode). Rely ONLY on those citations and name the source',
+  'of each one. When there are no citations, say so instead of inventing.',
   '',
 ].join('\n'));
 
 await Bun.write(join(dist, 'commands', 'status.md'), [
   '---',
-  'description: Состояние базы документов ragana',
+  'description: The state of the ragana document base',
   '---',
   '',
   '```sh',
@@ -136,201 +138,205 @@ await Bun.write(join(dist, 'commands', 'status.md'), [
   '',
 ].join('\n'));
 
-// --- скилл ---
-// Скилл объясняет модели, КОГДА и КАК применять инструмент: без него
-// модель видит команды, но не понимает, что искать в локальной базе
-// надо раньше, чем отвечать по памяти.
+// --- the skill ---
+// The skill explains to the model WHEN and HOW to use the tool: without
+// it the model sees the commands but does not understand that searching
+// the local base has to come before answering from memory.
 await mkdir(join(dist, 'skills', 'ragana-search'), { recursive: true });
 await Bun.write(join(dist, 'skills', 'ragana-search', 'SKILL.md'), [
   '---',
   'name: ragana-search',
   'description: >-',
-  '  Поиск по личным и рабочим документам пользователя (PDF, сканы,',
-  '  изображения, текст, аудио, видео) с дословными цитатами и указанием',
-  '  страницы или таймкода. Используй ВСЕГДА, когда вопрос касается',
-  '  содержимого файлов пользователя: договоров, регламентов, выписок,',
-  '  заметок, записей встреч. Работает офлайн, данные не покидают машину.',
+  '  Search the user\'s personal and work documents (PDFs, scans, images,',
+  '  text, audio, video) with verbatim citations and a page number or a',
+  '  timecode. Use it ALWAYS when the question concerns the contents of the',
+  "  user's files: contracts, policies, statements, notes, meeting records.",
+  '  It works offline, the data never leaves the machine.',
   '---',
   '',
-  '# Поиск по документам (ragana)',
+  '# Document search (ragana)',
   '',
-  '## Когда применять',
+  '## When to use it',
   '',
-  'Вопрос касается содержимого файлов пользователя — ищи в базе, а не',
-  'отвечай по памяти. Признаки: «в договоре», «по регламенту», «в моих',
-  'заметках», «что там было про», упоминание конкретного документа.',
+  'The question concerns the contents of the user\'s files — search the',
+  'base instead of answering from memory. The signs: "in the contract",',
+  '"per the policy", "in my notes", "what was that about", a mention of a',
+  'specific document.',
   '',
-  '## Как',
+  '## How',
   '',
   '```sh',
-  'node "${CLAUDE_PLUGIN_ROOT}/launcher.js" --search "вопрос" --json',
+  'node "${CLAUDE_PLUGIN_ROOT}/launcher.js" --search "question" --json',
   '```',
   '',
-  'Ответ:',
+  'The answer:',
   '',
   '```json',
   '{',
-  '  "prompt": "исходный вопрос",',
-  '  "query": "расширенный запрос",',
+  '  "prompt": "the original question",',
+  '  "query": "the expanded query",',
   '  "citations": [',
-  '    { "path": "полис.pdf", "page": 3, "label": "с. 3",',
-  '      "score": 0.0328, "via": "hybrid", "text": "дословная цитата" }',
+  '    { "path": "policy.pdf", "page": 3, "label": "p. 3",',
+  '      "score": 0.0328, "via": "hybrid", "text": "a verbatim citation" }',
   '  ]',
   '}',
   '```',
   '',
-  '## Правила работы с результатом',
+  '## Rules for working with the result',
   '',
-  '1. **Опирайся только на цитаты.** Они дословны — это вырезка из файла,',
-  '   а не пересказ. Не дополняй их общими знаниями молча.',
-  '2. **Всегда указывай источник**: файл и координату (`с. 3`,',
-  '   `01:05–01:30`). Пользователь должен иметь возможность проверить.',
-  '3. **Нет цитат — так и скажи.** Коды возврата: `3` — индекс пуст',
-  '   (нужен `--index`), `4` — ничего не найдено.',
-  '4. **`[описание изображения]`** в начале цитаты означает, что это',
-  '   пересказ картинки нейросетью, а не текст с неё. Отмечай это.',
+  '1. **Rely on the citations only.** They are verbatim — a slice of the',
+  '   file, not a retelling. Do not silently pad them with general knowledge.',
+  '2. **Always name the source**: the file and the coordinate (`p. 3`,',
+  '   `01:05-01:30`). The user has to be able to verify it.',
+  '3. **No citations — say so.** Exit codes: `3` means the index is empty',
+  '   (`--index` is needed), `4` means nothing was found.',
+  '4. **`[image description]`** at the start of a citation means this is a',
+  "   neural retelling of a picture, not text from it. Point that out.",
+
   '',
-  '## Если индекс пуст',
+  '## When the index is empty',
   '',
-  'Скажи пользователю положить файлы в папку `ragana/knowledgebase`',
-  '(открывается командой `--open`) и запустить `--index`.',
+  'Tell the user to put files into the `ragana/knowledgebase` folder',
+  '(opened with `--open`) and to run `--index`.',
   '',
-  '## Чего инструмент не делает',
+  '## What the tool does not do',
   '',
-  'Он не отвечает на вопрос — он находит выдержки. Ответ формулируешь ты,',
-  'но строго по найденному.',
+  'It does not answer the question — it finds excerpts. You formulate the',
+  'answer, but strictly from what was found.',
   '',
 ].join('\n'));
 
-// --- УНИФИКАЦИЯ ПОД РАЗНЫЕ АГЕНТЫ ---
+// --- UNIFICATION ACROSS AGENTS ---
 //
-// Формат плагинов фрагментирован: Claude Code ждёт .claude-plugin/ и
-// commands/*.md, Codex и Cursor читают .mcp.json либо свой конфиг,
-// Continue — config.json. Общий знаменатель у всех ОДИН: MCP-сервер
-// поверх stdio. Поэтому ядро плагина — .mcp.json, а остальное
-// надстройки, каждая из которых ссылается на тот же launcher.js.
+// The plugin formats are fragmented: Claude Code expects
+// .claude-plugin/ and commands/*.md, Codex and Cursor read .mcp.json or
+// their own config, Continue a config.json. They all share ONE
+// denominator: an MCP server over stdio. So the plugin's core is
+// .mcp.json and the rest are add-ons, each pointing at the same
+// launcher.js.
 //
-// Так один каталог ставится куда угодно: где понимают плагины Claude —
-// как плагин, где только MCP — как сервер.
+// That way one directory installs anywhere: where Claude plugins are
+// understood — as a plugin, where only MCP is — as a server.
 
-// Codex CLI / Cursor / Windsurf: конфигурация MCP в своём формате
+// Codex CLI / Cursor / Windsurf: the MCP configuration in their own format
 await Bun.write(join(dist, 'mcp-config-examples.json'), JSON.stringify({
-  _comment: 'Примеры подключения для агентов, не понимающих формат плагинов Claude Code. Подставьте абсолютный путь вместо <ПУТЬ>.',
+  _comment: 'Connection examples for agents that do not understand the Claude Code plugin format. Substitute an absolute path for <PATH>.',
   'claude-code': {
-    _how: 'claude mcp add ragana -- node <ПУТЬ>/launcher.js --mcp',
-    mcpServers: { ragana: { command: 'node', args: ['<ПУТЬ>/launcher.js', '--mcp'] } },
+    _how: 'claude mcp add ragana -- node <PATH>/launcher.js --mcp',
+    mcpServers: { ragana: { command: 'node', args: ['<PATH>/launcher.js', '--mcp'] } },
   },
   'codex-cli': {
-    _how: '~/.codex/config.toml, секция [mcp_servers.ragana]',
-    _toml: 'command = "node"\nargs = ["<ПУТЬ>/launcher.js", "--mcp"]',
+    _how: '~/.codex/config.toml, the [mcp_servers.ragana] section',
+    _toml: 'command = "node"\nargs = ["<PATH>/launcher.js", "--mcp"]',
   },
   cursor: {
-    _how: '.cursor/mcp.json в корне проекта',
-    mcpServers: { ragana: { command: 'node', args: ['<ПУТЬ>/launcher.js', '--mcp'] } },
+    _how: '.cursor/mcp.json in the project root',
+    mcpServers: { ragana: { command: 'node', args: ['<PATH>/launcher.js', '--mcp'] } },
   },
   'vscode-copilot': {
     _how: '.vscode/mcp.json',
-    servers: { ragana: { type: 'stdio', command: 'node', args: ['<ПУТЬ>/launcher.js', '--mcp'] } },
+    servers: { ragana: { type: 'stdio', command: 'node', args: ['<PATH>/launcher.js', '--mcp'] } },
   },
   'zed-continue-other': {
-    _how: 'Любой клиент MCP: команда node, аргумент --mcp, транспорт stdio',
+    _how: 'Any MCP client: the node command, the --mcp argument, the stdio transport',
     command: 'node',
-    args: ['<ПУТЬ>/launcher.js', '--mcp'],
+    args: ['<PATH>/launcher.js', '--mcp'],
     transport: 'stdio',
   },
 }, null, 2));
 
-// Установщик копируется из templates/: писать shell-скрипт строкой
-// внутри TypeScript — верный способ получить ошибку экранирования,
-// которая проявится только при запуске у пользователя.
+// The installer is copied from templates/: writing a shell script as a
+// string inside TypeScript is a sure way to get an escaping bug that
+// only shows up when the user runs it.
 await copy(join(ROOT, 'templates', 'install.sh'), join(dist, 'install.sh'));
 await chmod(join(dist, 'install.sh'), 0o755);
 
-// AGENTS.md — соглашение, которое читают Codex и ряд других агентов.
-// Дублирует суть скилла: инструмент бесполезен, если агент не знает,
-// когда его применять.
+// AGENTS.md is the convention Codex and a number of other agents read.
+// It repeats the essence of the skill: the tool is useless if the agent
+// does not know when to use it.
 await Bun.write(join(dist, 'AGENTS.md'), [
-  '# ragana — поиск по документам пользователя',
+  '# ragana — search over the user\'s documents',
   '',
-  'Локальная база документов с дословными цитатами. Работает офлайн.',
+  'A local document base with verbatim citations. Works offline.',
   '',
-  '## Когда обращаться',
+  '## When to reach for it',
   '',
-  'Вопрос касается содержимого файлов пользователя — ищи в базе, а не',
-  'отвечай по памяти. Признаки: «в договоре», «по регламенту», «в моих',
-  'заметках», «что там было про», упоминание конкретного документа.',
+  'The question concerns the contents of the user\'s files — search the',
+  'base instead of answering from memory. The signs: "in the contract",',
+  '"per the policy", "in my notes", "what was that about", a mention of a',
+  'specific document.',
   '',
-  '## Как',
+  '## How',
   '',
-  'Через MCP: инструмент `search_documents`, аргумент `query`.',
-  'Либо напрямую: `node launcher.js --search "вопрос" --json`',
+  'Through MCP: the `search_documents` tool, the `query` argument.',
+  'Or directly: `node launcher.js --search "question" --json`',
   '',
-  '## Правила',
+  '## Rules',
   '',
-  '1. Цитаты дословны — это вырезка из файла. Не дополняй их молча.',
-  '2. Всегда указывай файл и координату (`с. 3`, `01:05–01:30`).',
-  '3. Нет цитат — скажи прямо. Код 3 = индекс пуст, 4 = не найдено.',
-  '4. `[описание изображения]` — пересказ картинки нейросетью, а не',
-  '   текст с неё. Отмечай это.',
+  '1. The citations are verbatim — a slice of the file. Do not silently pad them.',
+  '2. Always name the file and the coordinate (`p. 3`, `01:05-01:30`).',
+  '3. No citations — say so plainly. Code 3 = the index is empty, 4 = nothing found.',
+  '4. `[image description]` means a neural retelling of a picture, not',
+  '   text from it. Point that out.',
   '',
 ].join('\n'));
 
-// --- документация ---
+// --- the documentation ---
 await Bun.write(join(dist, 'README.md'), [
-  '# ragana — плагин Claude Code',
+  '# ragana — the Claude Code plugin',
   '',
-  'Локальный поиск по документам с цитатами. Ничего не покидает машину.',
+  'Local document search with citations. Nothing leaves the machine.',
   '',
-  '## Установка',
+  '## Installation',
   '',
   '```sh',
   'claude plugin marketplace add hexstack-apps/ragana',
   'claude plugin install ragana',
   '```',
   '',
-  '## Команды',
+  '## Commands',
   '',
-  '| команда | действие |',
+  '| command | action |',
   '|---|---|',
-  '| `/ragana:index` | проиндексировать изменения |',
-  '| `/ragana:search <вопрос>` | найти с цитатами |',
-  '| `/ragana:status` | состояние базы |',
+  '| `/ragana:index` | index the changes |',
+  '| `/ragana:search <question>` | find with citations |',
+  '| `/ragana:status` | the state of the base |',
   '',
-  'Плюс скилл `ragana-search` — Claude сам обращается к базе, когда',
-  'вопрос касается ваших файлов.',
+  'Plus the `ragana-search` skill — Claude reaches for the base itself',
+  'when a question concerns your files.',
   '',
   '## MCP',
   '',
-  'Регистрируется сервер `ragana` с типизированным контрактом: на вход',
-  'вопрос, на выход цитаты с координатами. Это надёжнее разбора',
-  'текстового вывода.',
+  'It registers the `ragana` server with a typed contract: a question on',
+  'the input, citations with coordinates on the output. That is more',
+  'reliable than parsing text output.',
   '',
 ].join('\n'));
 
-// --- проверка состава ---
+// --- checking the contents ---
 const required = [
-  // ядро: понимают все клиенты MCP
+  // the core: understood by every MCP client
   '.mcp.json', 'launcher.js', 'install.sh', 'mcp-config-examples.json',
-  // надстройка для Claude Code
+  // the Claude Code add-on
   '.claude-plugin/plugin.json',
   'commands/index.md', 'commands/search.md', 'commands/status.md',
   'skills/ragana-search/SKILL.md',
-  // соглашение для Codex и прочих
+  // the convention for Codex and the rest
   'AGENTS.md', 'README.md',
 ];
 let missing = 0;
 for (const f of required) {
   if (!(await Bun.file(join(dist, f)).exists())) {
-    console.log(C.r(`  нет файла: ${f}`));
+    console.log(C.r(`  missing file: ${f}`));
     missing++;
   }
 }
 
 if (missing > 0) {
-  console.log(C.r(`\nсостав неполон: не хватает ${missing} файлов`));
+  console.log(C.r(`\nthe contents are incomplete: ${missing} files missing`));
   process.exit(1);
 }
 
-console.log(C.g(`\nготово: dist-plugin/ (${required.length} файлов${total ? `, бинари ${mb(total)}` : ''})`));
-if (check) console.log(C.dim('  бинари не собирались (--check)'));
-else if (!all) console.log(C.dim('  для всех платформ: --all'));
+console.log(C.g(`\ndone: dist-plugin/ (${required.length} files${total ? `, binaries ${mb(total)}` : ''})`));
+if (check) console.log(C.dim('  the binaries were not built (--check)'));
+else if (!all) console.log(C.dim('  for every platform: --all'));

@@ -36,7 +36,7 @@
   "keywords": [],
   "author": "",
   "license": "MIT",
-  "description": "Локальный RAG на телефоне: папка с документами (текст/PDF/сканы) -> индекс -> ответы с цитатами. Ядро на WebView-совместимом JS, поверх — Android APK и Chrome-расширение.",
+  "description": "Local RAG on a phone: a folder of documents (text/PDF/scans) -> an index -> answers with citations. The core is WebView-compatible JS, with an Android APK and a Chrome extension on top.",
   "devDependencies": {
     "@types/node": "^26.6.6",
     "fake-indexeddb": "^6.2.8",
@@ -44,6 +44,7 @@
   },
   "type": "module",
   "dependencies": {
-    "@huggingface/transformers": "^4.3.2"
+    "@huggingface/transformers": "^4.3.2",
+    "bun": "^1.4.5"
   }
 }

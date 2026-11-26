@@ -24,19 +24,20 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Обёртка WebView вокруг веб-слоя ragana.
+ * A WebView wrapper around ragana's web layer.
  *
- * ГЛАВНОЕ АРХИТЕКТУРНОЕ РЕШЕНИЕ — ВИРТУАЛЬНЫЙ ORIGIN.
- * Ассеты НЕЛЬЗЯ отдавать через file://: такой документ получает opaque
- * origin, из-за чего НЕ РАБОТАЕТ IndexedDB и не загружаются модульные
- * воркеры. А IndexedDB — единственное хранилище, общее для WebView,
- * расширения и браузера, то есть то, ради чего затевалась общая кодовая
- * база. Поэтому всё обслуживается с https://ragana.localhost через
+ * THE KEY ARCHITECTURAL DECISION IS THE VIRTUAL ORIGIN.
+ * The assets CANNOT be served through file://: such a document gets an
+ * opaque origin, which means IndexedDB DOES NOT WORK and module workers
+ * do not load. And IndexedDB is the only storage shared by the WebView,
+ * the extension and the browser — the very thing the common code base
+ * was started for. So everything is served from
+ * https://ragana.localhost through
  * shouldInterceptRequest.
  *
- * Заголовки COOP/COEP выставляются там же: без них нет SharedArrayBuffer,
- * а без него onnxruntime-web не может в многопоточный WASM и откатывается
- * на один поток.
+ * The COOP/COEP headers are set there as well: without them there is no
+ * SharedArrayBuffer, and without that onnxruntime-web cannot do
+ * multithreaded WASM and falls back to a single thread.
  */
 public class MainActivity extends Activity {
 
@@ -57,7 +58,7 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
-        // Системное масштабирование шрифта не должно ломать вёрстку чипов
+        // The system font scaling must not break the chips' layout
         s.setTextZoom(100);
 
         web.setWebViewClient(new WebViewClient() {
@@ -65,7 +66,7 @@ public class MainActivity extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
                 Uri url = req.getUrl();
                 if (!(url.getScheme() + "://" + url.getHost()).equals(ORIGIN)) {
-                    return null; // внешние запросы (CDN модели) идут как есть
+                    return null; // external requests (the model's CDN) go as they are
                 }
                 String path = url.getPath();
                 if (path == null || path.equals("/")) path = "/index.html";
@@ -78,12 +79,12 @@ public class MainActivity extends Activity {
         setContentView(web);
     }
 
-    /** Отдаёт файл из assets с правильным типом и заголовками изоляции. */
+    /** Serves a file from assets with the right type and isolation headers. */
     private WebResourceResponse serveAsset(String name) {
         try {
             InputStream in = getAssets().open(name);
             Map<String, String> headers = new HashMap<>();
-            // Нужны для SharedArrayBuffer => многопоточного WASM
+            // Needed for SharedArrayBuffer => multithreaded WASM
             headers.put("Cross-Origin-Opener-Policy", "same-origin");
             headers.put("Cross-Origin-Embedder-Policy", "require-corp");
             headers.put("Cross-Origin-Resource-Policy", "cross-origin");
@@ -96,7 +97,7 @@ public class MainActivity extends Activity {
             return new WebResourceResponse(
                 "text/plain", "UTF-8", 404, "Not Found",
                 new HashMap<String, String>(),
-                new ByteArrayInputStream(("нет файла: " + name).getBytes()));
+                new ByteArrayInputStream(("missing file: " + name).getBytes()));
         }
     }
 
@@ -111,10 +112,11 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Мост к тому, чего веб не умеет на Android.
+     * A bridge to what the web cannot do on Android.
      *
-     * File System Access API в WebView отсутствует, поэтому выбор папки
-     * идёт через системный SAF, а чтение файлов — через ContentResolver.
+     * The File System Access API is absent in a WebView, so choosing a
+     * folder goes through the system SAF and reading files through the
+     * ContentResolver.
      */
     private class Bridge {
 
@@ -126,7 +128,7 @@ public class MainActivity extends Activity {
             startActivityForResult(i, REQ_PICK_TREE);
         }
 
-        /** Список файлов выбранного дерева: [{path,size,mtime,uri}, ...] */
+        /** The file list of the chosen tree: [{path,size,mtime,uri}, ...] */
         @JavascriptInterface
         public String listFiles() {
             if (pickedTree == null) return "[]";
@@ -140,7 +142,7 @@ public class MainActivity extends Activity {
             return out.toString();
         }
 
-        /** Содержимое файла в base64 — JS-мост не умеет бинарь. */
+        /** The file's contents in base64 — the JS bridge cannot carry binary. */
         @JavascriptInterface
         public String readFile(String uriStr) {
             try (InputStream in = getContentResolver().openInputStream(Uri.parse(uriStr))) {
@@ -216,7 +218,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        // Back отдаётся в JS; finish() только если там нечего закрывать
+        // Back is handed to JS; finish() only when there is nothing to close there
         web.evaluateJavascript("window.__onBack ? window.__onBack() : false", value -> {
             if (!"true".equals(value)) finish();
         });

@@ -1,13 +1,13 @@
-// Команды приложения — по функции на каждую.
+// The application's commands — one function each.
 //
-// Вынесено из main(), где они жили одним switch на 191 строку. Причина не
-// в эстетике: при такой длине невозможно увидеть, что делает отдельная
-// команда, не прокручивая соседние, а общие переменные начинают
-// просачиваться между ветками.
+// Pulled out of main(), where they lived as one 191-line switch. The
+// reason is not aesthetics: at that length you cannot see what a single
+// command does without scrolling past its neighbours, and shared
+// variables start leaking between branches.
 //
-// Каждая команда возвращает КОД ВОЗВРАТА: инструмент предназначен для
-// пайплайнов, где вызывающий скрипт обязан отличить «не найдено» (4) от
-// «индекс пуст» (3) и от настоящей ошибки (1).
+// Every command returns an EXIT CODE: the tool is meant for pipelines,
+// where the calling script has to tell "nothing found" (4) from "empty
+// index" (3) and from a real error (1).
 
 import { C } from './colors.ts';
 import { RagStore } from './store.ts';
@@ -19,7 +19,7 @@ import { toolStatus } from './tools.ts';
 import { assetStatus, REMOTE_MODEL } from './setup.ts';
 import type { Embedder } from './types.ts';
 
-/** Коды возврата — часть контракта для пайплайнов. */
+/** Exit codes — part of the contract for pipelines. */
 export const EXIT = {
   ok: 0,
   error: 1,
@@ -37,31 +37,31 @@ export interface CommandContext {
 const str = (v: unknown, fallback: string): string =>
   typeof v === 'string' ? v : fallback;
 
-// ---------- открыть папку ----------
+// ---------- open the folder ----------
 
 export async function cmdOpen({ layout }: CommandContext): Promise<number> {
   const { openFolder } = await import('./open.ts');
   const r = await openFolder(layout.docsDir);
   if (!r.ok) {
-    console.error(C.r(`не удалось открыть: ${r.error}`));
-    // Путь печатается даже при отказе: пользователь откроет вручную
+    console.error(C.r(`could not open: ${r.error}`));
+    // The path is printed even on refusal: the user can open it by hand
     console.log(layout.docsDir);
     return EXIT.error;
   }
-  console.log(C.g(`открыто: ${layout.docsDir}`));
+  console.log(C.g(`opened: ${layout.docsDir}`));
   return EXIT.ok;
 }
 
-// ---------- состояние ----------
+// ---------- status ----------
 
 export async function cmdStatus({ layout, flags }: CommandContext): Promise<number> {
   const store = new RagStore(layout.dbFile, 384);
   try {
     const files = store.fileCount();
     const chunks = store.chunkCount();
-    // Куда ведут добавленные папки, по именам внутри knowledgebase не
-    // понять, а путь к оригиналу — это то, что человек ищет в первую
-    // очередь, увидев незнакомое имя в выдаче.
+    // Where the added folders lead cannot be told from the names inside
+    // knowledgebase, and the path to the original is the first thing a
+    // person looks for after seeing an unfamiliar name in the results.
     const links = await listLinks(layout.docsDir);
     const tools = toolStatus();
     const assets = await assetStatus();
@@ -80,65 +80,65 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
       return EXIT.ok;
     }
 
-    console.log(`${C.b('папка')}      ${layout.docsDir}`);
-    console.log(`${C.b('файлов')}     ${files}`);
-    console.log(`${C.b('фрагментов')} ${chunks}`);
+    console.log(`${C.b('folder')}  ${layout.docsDir}`);
+    console.log(`${C.b('files')}   ${files}`);
+    console.log(`${C.b('chunks')}  ${chunks}`);
 
     if (links.length > 0) {
       console.log();
-      console.log(C.b('ссылки'));
+      console.log(C.b('links'));
       const width = Math.max(...links.map((l) => l.name.length));
       for (const l of links) {
         console.log(
           `  ${l.name.padEnd(width)}  ${C.dim('->')} ${l.target}`
-          // Оборванная ссылка молча выпадает из индексации, поэтому о ней
-          // надо сказать: иначе файлы «просто перестают находиться».
-          + (l.broken ? `  ${C.r('цели нет')}` : ''),
+          // A broken link silently drops out of indexing, so it has to
+          // be said: otherwise files "just stop being found".
+          + (l.broken ? `  ${C.r('target missing')}` : ''),
         );
       }
     }
 
-    // Список показывается ЦЕЛИКОМ, а не только нехватка: иначе нельзя
-    // убедиться, что проверка вообще что-то проверяет, и «пусто» читается
-    // как «всё хорошо».
+    // The list is shown IN FULL, not only what is missing: otherwise you
+    // cannot tell that the check checks anything at all, and "empty"
+    // reads as "all good".
     console.log();
-    console.log(C.b('программы'));
+    console.log(C.b('programs'));
     const nameWidth = Math.max(...tools.map((t) => t.name.length));
     for (const t of tools) {
-      const mark = t.ok ? C.g('есть') : C.r('НЕТ ');
+      const mark = t.ok ? C.g('ok     ') : C.r('MISSING');
       console.log(`  ${mark}  ${t.name.padEnd(nameWidth)}  ${C.dim(t.purpose)}`);
     }
     const absent = tools.filter((t) => !t.ok);
     if (absent.length > 0) {
-      // Команды установки не повторяются: один пакет даёт несколько программ
+      // Install commands are not repeated: one package gives several programs
       const commands = [...new Set(absent.map((t) => t.install).filter(Boolean))];
-      for (const cmd of commands) console.log(C.y(`  установить: ${cmd}`));
-      console.log(C.dim('  либо разом: npm run setup'));
+      for (const cmd of commands) console.log(C.y(`  install: ${cmd}`));
+      console.log(C.dim('  or all at once: npm run setup'));
     }
-    // Модели и рантайм — такая же зависимость, как программы, только
-    // вшиваемая. Без них не работает вообще ничего, поэтому они в том же
-    // отчёте, а не «где-то в документации».
+    // Models and the runtime are the same kind of dependency as the
+    // programs, only an embedded one. Without them nothing works at all,
+    // so they belong in the same report, not "somewhere in the docs".
     console.log();
-    console.log(C.b('модели и рантайм'));
+    console.log(C.b('models and runtime'));
     const assetWidth = Math.max(...assets.map((a) => a.name.length));
     for (const a of assets) {
-      const mark = a.ok ? C.g('есть') : C.r('НЕТ ');
+      const mark = a.ok ? C.g('ok     ') : C.r('MISSING');
       console.log(
         `  ${mark}  ${a.name.padEnd(assetWidth)}  ${C.dim(a.purpose)}`
         + `  ${C.dim(`[${a.where}]`)}`,
       );
     }
     if (assets.some((a) => !a.ok)) {
-      console.log(C.y('  готовятся командой: npm run setup'));
+      console.log(C.y('  prepared by: npm run setup'));
     }
-    // Whisper стоит особняком: он не вшит и не ставится заранее.
+    // Whisper stands apart: it is neither embedded nor installed ahead of time.
     console.log(
-      `  ${C.dim('—   ')}  ${REMOTE_MODEL.name.padEnd(assetWidth)}  `
+      `  ${C.dim('—      ')}  ${REMOTE_MODEL.name.padEnd(assetWidth)}  `
       + `${C.dim(REMOTE_MODEL.purpose)}  ${C.dim(`[${REMOTE_MODEL.note}]`)}`,
     );
 
     if (files === 0) {
-      console.log(C.y('\nпусто — положите документы и запустите ragana --index'));
+      console.log(C.y('\nempty — put documents in and run ragana --index'));
     }
     return EXIT.ok;
   } finally {
@@ -146,13 +146,13 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
   }
 }
 
-// ---------- добавление папки или файла ----------
+// ---------- adding a folder or a file ----------
 
 export async function cmdAdd(
   { layout, flags }: CommandContext, target: string,
 ): Promise<number> {
   if (!target) {
-    console.error(C.r('нужен путь: ragana --add /путь/к/папке'));
+    console.error(C.r('a path is required: ragana --add /path/to/folder'));
     return EXIT.badUsage;
   }
 
@@ -160,7 +160,7 @@ export async function cmdAdd(
   try {
     link = await addLink(layout.docsDir, target);
   } catch (e) {
-    console.error(C.r(`не добавлено: ${(e as Error).message}`));
+    console.error(C.r(`not added: ${(e as Error).message}`));
     return EXIT.error;
   }
 
@@ -170,29 +170,29 @@ export async function cmdAdd(
   }
 
   console.log(link.already
-    ? C.y(`уже добавлено: ${link.name}`)
-    : C.g(`добавлено (${link.isDir ? 'папка' : 'файл'}): `)
+    ? C.y(`already added: ${link.name}`)
+    : C.g(`added (${link.isDir ? 'folder' : 'file'}): `)
       + `${link.name} ${C.dim('->')} ${link.target}`);
-  // Куда лягут расшифровки — не мелочь: в случае папки они появятся в
-  // чужом каталоге, и человек вправе знать об этом заранее.
+  // Where the transcripts land is not a detail: for a folder they appear
+  // in someone else's directory, and a person deserves to know up front.
   console.log(C.dim(link.isDir
-    ? '  расшифровки (.md) лягут рядом с оригиналами, внутри этой папки'
-    : '  расшифровка (.md) ляжет рядом со ссылкой, в папке документов'));
-  console.log(C.dim('  дальше: ragana --index'));
+    ? '  transcripts (.md) will land next to the originals, inside that folder'
+    : '  the transcript (.md) will land next to the link, in the documents folder'));
+  console.log(C.dim('  next: ragana --index'));
   return EXIT.ok;
 }
 
-// ---------- индексация ----------
+// ---------- indexing ----------
 
 export async function cmdIndex(ctx: CommandContext): Promise<number> {
   const { layout, flags, makeEmbedder } = ctx;
   const { runIndex } = await import('./indexer.ts');
   const { renderProgress } = await import('./progress.ts');
 
-  process.stdout.write('загрузка модели... ');
+  process.stdout.write('loading the model... ');
   const t0 = Date.now();
   const embedder = await makeEmbedder(layout.dbFile);
-  console.log(C.dim(`${((Date.now() - t0) / 1000).toFixed(1)} с`));
+  console.log(C.dim(`${((Date.now() - t0) / 1000).toFixed(1)} s`));
 
   const report = await runIndex(layout, embedder, {
     ocrLanguages: str(flags.lang, 'rus+eng'),
@@ -207,40 +207,40 @@ export async function cmdIndex(ctx: CommandContext): Promise<number> {
     return EXIT.ok;
   }
 
-  console.log(C.g('готово: ') + report.summary);
+  console.log(C.g('done: ') + report.summary);
   console.log(C.dim(
-    `фрагментов +${report.chunksAdded} -${report.chunksRemoved}, `
-    + `время ${(report.tookMs / 1000).toFixed(1)} с`,
+    `chunks +${report.chunksAdded} -${report.chunksRemoved}, `
+    + `time ${(report.tookMs / 1000).toFixed(1)} s`,
   ));
   if (report.skipped > 0) {
     console.log(C.dim(
-      `отсеяно правилами: ${report.skipped} `
-      + `(excludeFileRegex / excludeFileMoreXMb в knowledgebase.json)`,
+      `filtered out by the rules: ${report.skipped} `
+      + `(excludeFileRegex / excludeFileMoreXMb in knowledgebase.json)`,
     ));
   }
-  // Предупреждения ограничены десятью: на большом архиве их могут быть
-  // сотни, и они вытеснят с экрана сам результат
+  // Warnings are capped at ten: a large archive can produce hundreds,
+  // and they would push the result itself off the screen
   for (const w of report.warnings.slice(0, 10)) console.log(C.y(`  ! ${w}`));
   if (report.warnings.length > 10) {
-    console.log(C.dim(`  ещё ${report.warnings.length - 10} предупреждений`));
+    console.log(C.dim(`  ${report.warnings.length - 10} more warnings`));
   }
   return EXIT.ok;
 }
 
-// ---------- поиск ----------
+// ---------- search ----------
 
 export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<number> {
   const { layout, flags, makeEmbedder } = ctx;
 
   if (!prompt) {
-    console.error(C.r('нужен запрос: ragana --search "ваш вопрос"'));
+    console.error(C.r('a query is required: ragana --search "your question"'));
     return EXIT.badUsage;
   }
 
   const store = new RagStore(layout.dbFile, 384);
   try {
     if (store.chunkCount() === 0) {
-      console.error(C.y('индекс пуст — сначала ragana --index'));
+      console.error(C.y('the index is empty — run ragana --index first'));
       return EXIT.emptyIndex;
     }
 
@@ -249,9 +249,9 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
     const searcher = new Searcher(store, embedder);
     searcher.setDocsDir(layout.docsDir);
 
-    // Словарь из корпуса — по флагу: на малом корпусе он УХУДШАЕТ
-    // ранжирование (замерено: MRR 0.89 -> 0.85), потому что статистика
-    // не отличает термин от служебного слова.
+    // The corpus vocabulary is opt-in: on a small corpus it MAKES
+    // ranking WORSE (measured: MRR 0.89 -> 0.85), because the statistics
+    // cannot tell a term from a function word.
     if (flags.cooc) {
       const { Cooccurrence } = await import('./cooccurrence.ts');
       searcher.setCooccurrence(new Cooccurrence(layout.dbFile));
@@ -291,22 +291,22 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
       return res.citations.length > 0 ? EXIT.ok : EXIT.notFound;
     }
 
-    // Разбиение показывается: иначе выдача по составному вопросу
-    // выглядит необъяснимой
+    // The split is shown: otherwise the results for a compound question
+    // look inexplicable
     if (res.queries.length > 1) {
-      console.log(C.dim(`разбито на ${res.queries.length}: ${res.queries.join(' | ')}`));
+      console.log(C.dim(`split into ${res.queries.length}: ${res.queries.join(' | ')}`));
     }
     if (res.added.length) console.log(C.dim(`+ ${res.added.join(' ')}`));
 
     if (res.citations.length === 0) {
-      console.log(C.y('ничего не найдено'));
+      console.log(C.y('nothing found'));
       return EXIT.notFound;
     }
 
     console.log();
     res.citations.forEach((c, i) => {
-      const via = c.via === 'hybrid' ? C.g('оба')
-        : c.via === 'lexical' ? C.y('слова') : C.c('смысл');
+      const via = c.via === 'hybrid' ? C.g('both')
+        : c.via === 'lexical' ? C.y('words') : C.c('meaning');
       console.log(
         `${C.b(`[${i + 1}]`)} ${C.b(sourceOf(c.chunk))}  `
         + C.dim(`${via} ${c.score.toFixed(4)}`),
@@ -314,9 +314,9 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
       console.log(`    ${c.chunk.text.replace(/\n/g, '\n    ')}`);
       console.log();
     });
-    console.log(C.dim(`${res.citations.length} цитат за ${res.tookMs} мс · ${logFile}`));
+    console.log(C.dim(`${res.citations.length} citations in ${res.tookMs} ms · ${logFile}`));
     if (res.dropped.length) {
-      console.log(C.r(`висячих ссылок: ${res.dropped.length} — переиндексируйте`));
+      console.log(C.r(`dangling references: ${res.dropped.length} — reindex`));
     }
     return EXIT.ok;
   } finally {
@@ -324,19 +324,19 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
   }
 }
 
-// ---------- сброс ----------
+// ---------- reset ----------
 
 export async function cmdReset({ layout }: CommandContext): Promise<number> {
   const { rm } = await import('node:fs/promises');
-  // Удаляется только база и реестр: документы пользователя не трогаем
-  // ни при каких условиях.
+  // Only the database and the registry are deleted: the user's documents
+  // are never touched under any circumstances.
   await rm(layout.dbFile, { force: true });
   await rm(`${layout.dbFile}-wal`, { force: true });
   await rm(`${layout.dbFile}-shm`, { force: true });
-  // Сбрасывается только список обработанного: правила отбора — настройка
-  // базы знаний, а не состояние индекса, и терять их при --reset нельзя.
+  // Only the processed list is cleared: the filtering rules are a setting
+  // of the knowledge base, not index state, and --reset must not lose them.
   const kb = await loadKnowledgeBase(layout.registryFile);
   await saveKnowledgeBase(layout.registryFile, { ...kb, filesProcessed: {} });
-  console.log(C.g('индекс сброшен') + C.dim(' (документы не тронуты)'));
+  console.log(C.g('index reset') + C.dim(' (documents untouched)'));
   return EXIT.ok;
 }

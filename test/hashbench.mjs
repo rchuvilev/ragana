@@ -1,5 +1,5 @@
-// Вопрос: можно ли хэшировать ВСЁ при каждом снимке, или нужен
-// дешёвый предфильтр? Меряем пропускную способность на этом телефоне.
+// The question: can EVERYTHING be hashed on every snapshot, or is a
+// cheap pre-filter needed? We measure the throughput on this phone.
 import { createHash, webcrypto } from 'node:crypto';
 
 const MB = 1048576;
@@ -12,16 +12,16 @@ for (let i = 0; i < buf.length; i++) buf[i] = (i * 2654435761) & 0xff;
  * @returns {Promise<number>}
  */
 async function bench(name, fn) {
-  await fn(buf.subarray(0, MB)); // прогрев
+  await fn(buf.subarray(0, MB)); // warm-up
   const t0 = performance.now();
   await fn(buf);
   const ms = performance.now() - t0;
   const mbps = (buf.length / MB) / (ms / 1000);
-  console.log(`${name.padEnd(22)} ${ms.toFixed(0).padStart(6)} мс  ${mbps.toFixed(0).padStart(5)} МБ/с`);
+  console.log(`${name.padEnd(22)} ${ms.toFixed(0).padStart(6)} ms  ${mbps.toFixed(0).padStart(5)} MB/s`);
   return mbps;
 }
 
-console.log('Хэширование 8 МБ, Snapdragon 732G / Node ' + process.version + '\n');
+console.log('Hashing 8 MB, Snapdragon 732G / Node ' + process.version + '\n');
 
 const sha256 = await bench('node sha256', async (/** @type {Buffer} */ b) =>
   createHash('sha256').update(b).digest());
@@ -30,8 +30,8 @@ const sha1 = await bench('node sha1', async (/** @type {Buffer} */ b) =>
 const wc = await bench('WebCrypto SHA-256', async (/** @type {Buffer} */ b) =>
   webcrypto.subtle.digest('SHA-256', new Uint8Array(b)));
 
-// FNV-1a на JS — то, что доступно без WebCrypto в синхронном коде
-const fnv = await bench('FNV-1a (чистый JS)', async (/** @type {Buffer} */ b) => {
+// FNV-1a in JS — what is available without WebCrypto in synchronous code
+const fnv = await bench('FNV-1a (pure JS)', async (/** @type {Buffer} */ b) => {
   let h = 2166136261;
   for (let i = 0; i < b.length; i++) {
     h ^= b[i] ?? 0;
@@ -40,9 +40,9 @@ const fnv = await bench('FNV-1a (чистый JS)', async (/** @type {Buffer} */
   return h >>> 0;
 });
 
-console.log('\n--- Сколько займёт полный снимок через WebCrypto:');
+console.log('\n--- How long a full snapshot through WebCrypto takes:');
 /** @type {Array<[string, number]>} */
-const cases = [['500 файлов × 200 КБ', 500 * 0.2], ['2000 × 500 КБ', 2000 * 0.5], ['5000 × 1 МБ', 5000]];
+const cases = [['500 files x 200 KB', 500 * 0.2], ['2000 x 500 KB', 2000 * 0.5], ['5000 x 1 MB', 5000]];
 for (const [n, sz] of cases) {
-  console.log(`  ${n.padEnd(22)} = ${String(sz).padStart(5)} МБ -> ${(sz / wc).toFixed(1)} с`);
+  console.log(`  ${n.padEnd(22)} = ${String(sz).padStart(5)} MB -> ${(sz / wc).toFixed(1)} s`);
 }

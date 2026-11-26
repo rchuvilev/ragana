@@ -1,11 +1,14 @@
-// Движок: связывает снимки, чанкинг, два индекса и цитаты.
+// The engine: it ties snapshots, chunking, two indexes and citations
+// together.
 //
-// Эмбеддер передаётся СНАРУЖИ как интерфейс {dim, embed(texts)}. Причина:
-// в Node это Transformers.js через файловый кэш, в WebView — он же через
-// fetch-перехват, в расширении — возможно удалённый эндпоинт. Движок не
-// должен знать, который из них.
+// The embedder is passed IN FROM OUTSIDE as a {dim, embed(texts)}
+// interface. The reason: in Node it is Transformers.js over a file
+// cache, in a WebView the same thing over a fetch interception, in an
+// extension possibly a remote endpoint. The engine must not know which
+// of them it is.
 //
-// Хранилище тоже снаружи: в браузере IndexedDB, в CLI — JSON-файл.
+// The storage comes from outside too: IndexedDB in the browser, a JSON
+// file in the CLI.
 
 import { VectorStore } from './vector.mjs';
 import { BM25, stem } from './lexical.mjs';
@@ -49,7 +52,7 @@ export class Engine {
     this.chunks = new Map();
     /** @type {Map<string, FileEntry>} */
     this.files = new Map();
-    /** @type {Map<string, string>} путь -> извлечённый текст (для цитат) */
+    /** @type {Map<string, string>} path -> extracted text (for citations) */
     this.sources = new Map();
   }
 
@@ -62,10 +65,10 @@ export class Engine {
   }
 
   /**
-   * Полная синхронизация с состоянием диска.
+   * A full synchronisation with the state on disk.
    *
-   * @param {Map<string, FileEntry>} disk текущий снимок
-   * @param {(path: string) => Promise<string>} readText как получить текст
+   * @param {Map<string, FileEntry>} disk the current snapshot
+   * @param {(path: string) => Promise<string>} readText how to get the text
    * @param {(p: IndexProgress) => void} [onProgress]
    * @returns {Promise<{added: number, changed: number, removed: number, renamed: number, chunks: number, summary: string}>}
    */
@@ -76,17 +79,17 @@ export class Engine {
       new Map([...prev].map(([p, e]) => [p, { hash: e.hash, size: e.size }])),
     );
 
-    // 1. Переименования — без переэмбеддинга, только смена пути
+    // 1. Renames — no re-embedding, only a path change
     for (const r of d.renamed) {
       this._renamePath(r.from, r.to);
     }
 
-    // 2. Удаление устаревших чанков ДО добавления новых: иначе в выдаче
-    // окажутся обе версии изменённого документа
+    // 2. Deleting stale chunks BEFORE adding new ones: otherwise both
+    // versions of a changed document end up in the results
     const purge = pathsToPurge(d);
     if (purge.length) this._purge(purge);
 
-    // 3. Индексация новых и изменённых
+    // 3. Indexing the new and the changed
     const toIngest = pathsToIngest(d);
     let newChunks = 0;
     for (let i = 0; i < toIngest.length; i++) {
@@ -101,7 +104,7 @@ export class Engine {
       if (entry) this.files.set(path, entry);
     }
 
-    // 4. Актуализация записей о неизменившихся (на случай новых полей)
+    // 4. Refreshing the records of unchanged files (in case of new fields)
     for (const path of d.same) {
       const entry = disk.get(path);
       if (entry) this.files.set(path, entry);
@@ -133,26 +136,29 @@ export class Engine {
     });
     if (chunks.length === 0) return 0;
 
-    // Инвариант координат проверяется ПРИ ИНДЕКСАЦИИ, а не только в тестах:
-    // битые координаты обязаны падать сразу, а не всплыть неверной цитатой
+    // The coordinate invariant is checked DURING INDEXING and not only
+    // in the tests: broken coordinates have to fail immediately instead
+    // of surfacing as a wrong citation
     const bad = verifyOffsets(text, chunks);
     if (bad.length) {
-      throw new Error(`битые координаты чанков в ${path}: ${bad[0]}`);
+      throw new Error(`broken chunk coordinates in ${path}: ${bad[0]}`);
     }
 
     this.sources.set(path, text);
 
-    // Эмбеддинги пачками. РАЗМЕР ВЫБРАН ЗАМЕРОМ (test/strata-probe.mjs,
-    // медиана 3 прогонов на этом устройстве), а не на глаз:
-    //    1 текст  — 227 мс/текст
-    //    8        — 210 мс/текст
-    //   12        — 130 мс/текст   <- выигрыш начинается здесь
-    //   24        — 139 мс/текст
-    //   48        — 128 мс/текст   <- плато
-    // Берём 24: на плато, но не раздувает пик памяти и даёт прогресс
-    // достаточно часто, чтобы индикатор не выглядел зависшим.
-    // Это та же идея, что «чтение большими кусками» в Strata: накладные
-    // расходы на вызов размазываются по пачке. Ускорение 1.75x.
+    // Embeddings in batches. THE SIZE WAS CHOSEN BY MEASUREMENT
+    // (test/strata-probe.mjs, median of 3 runs on this device), not by
+    // eye:
+    //    1 text   — 227 ms per text
+    //    8        — 210 ms per text
+    //   12        — 130 ms per text   <- the gain starts here
+    //   24        — 139 ms per text
+    //   48        — 128 ms per text   <- the plateau
+    // We take 24: on the plateau, yet it does not blow up the memory
+    // peak and reports progress often enough for the indicator not to
+    // look stuck. This is the same idea as "reading in large blocks" in
+    // Strata: the per-call overhead is spread across the batch. A 1.75x
+    // speed-up.
     const BATCH = 24;
     for (let i = 0; i < chunks.length; i += BATCH) {
       const slice = chunks.slice(i, i + BATCH);
@@ -191,12 +197,12 @@ export class Engine {
   }
 
   /**
-   * Переименование: чанки сохраняются, меняется только путь и id.
+   * A rename: the chunks are kept, only the path and the ids change.
    * @param {string} from
    * @param {string} to
    */
   _renamePath(from, to) {
-    /** @type {Array<[string, string]>} старый id -> новый id */
+    /** @type {Array<[string, string]>} old id -> new id */
     const remap = [];
     for (const [id, c] of [...this.chunks]) {
       if (c.path !== from) continue;
@@ -224,16 +230,16 @@ export class Engine {
   }
 
   /**
-   * Поиск: расширение запроса -> BM25 + вектор -> RRF -> цитаты.
+   * Search: query expansion -> BM25 + vector -> RRF -> citations.
    *
    * @param {string} question
    * @param {object} [opts]
-   * @param {number} [opts.k] сколько цитат вернуть
-   * @param {number} [opts.pool] глубина каждого списка до слияния
-   * @param {boolean} [opts.expand] расширять ли запрос
-   * @param {boolean} [opts.merge] склеивать ли соседние цитаты
-   * @param {number[]} [opts.weights] веса [лексика, вектор] для RRF
-   * @param {'hybrid'|'vector'|'lexical'} [opts.mode] способ поиска
+   * @param {number} [opts.k] how many citations to return
+   * @param {number} [opts.pool] depth of each list before fusion
+   * @param {boolean} [opts.expand] whether to expand the query
+   * @param {boolean} [opts.merge] whether to merge neighbouring citations
+   * @param {number[]} [opts.weights] weights [lexical, vector] for RRF
+   * @param {'hybrid'|'vector'|'lexical'} [opts.mode] the search mode
    * @returns {Promise<{citations: Citation[], query: string, added: string[], dropped: string[]}>}
    */
   async search(question, { k = 5, pool = 20, expand = true, merge = true, weights, mode = 'hybrid' } = {}) {

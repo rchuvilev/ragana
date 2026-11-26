@@ -1,10 +1,11 @@
-// Веб-слой ragana. Одна и та же сборка работает:
-//   - в Android WebView (через виртуальный origin, см. android/)
-//   - как страница Chrome-расширения
-//   - в обычном браузере
+// ragana's web layer. One and the same build works:
+//   - in an Android WebView (through a virtual origin, see android/)
+//   - as a Chrome extension page
+//   - in an ordinary browser
 //
-// Поэтому здесь нет ни одного обращения к Node API, а хранилище —
-// IndexedDB, единственное, доступное во всех трёх средах одинаково.
+// Hence there is not a single Node API call here, and the storage is
+// IndexedDB, the only one available the same way in all three
+// environments.
 
 import { Engine } from '../core/engine.mjs';
 import { VectorStore } from '../core/vector.mjs';
@@ -41,25 +42,27 @@ function toast(msg, isErr = false) {
   toastTimer = setTimeout(() => ui.toast.classList.add('hidden'), 3200);
 }
 
-// ---------- эмбеддер ----------
+// ---------- the embedder ----------
 
 /**
- * Загружает Transformers.js из CDN при первом использовании.
- * В WebView и расширении он кладётся локально — см. android/assets.
+ * Loads Transformers.js from a CDN on first use.
+ * In the WebView and the extension it is bundled locally — see
+ * android/assets.
  * @returns {Promise<import('../core/engine.mjs').Embedder>}
  */
 async function loadEmbedder() {
-  ui.progressText.textContent = 'загрузка модели (один раз, ~113 МБ)...';
+  ui.progressText.textContent = 'loading the model (once, ~113 MB)...';
   ui.progress.classList.remove('hidden');
-  // В APK библиотека лежит в assets (офлайн), в браузере — с CDN.
+  // In the APK the library lives in assets (offline), in the browser it comes from a CDN.
   const { pipeline, env } = await import(
     hasNative()
       ? './vendor/transformers.js'
       : 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2'
   );
   env.allowLocalModels = false;
-  // В браузере воркеры работают, и numThreads даёт реальное ускорение —
-  // в отличие от Node, где пришлось ставить 1 (blob: не грузится).
+  // In the browser workers do work, and numThreads gives a real
+  // speed-up — unlike Node, where it had to be set to 1 (blob: does not
+  // load).
   env.backends.onnx.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 2);
 
   const extractor = await pipeline(
@@ -83,10 +86,10 @@ async function loadEmbedder() {
   };
 }
 
-// ---------- доступ к файлам ----------
+// ---------- file access ----------
 
 /**
- * Обход каталога через File System Access API.
+ * Walking a directory through the File System Access API.
  * @param {any} dirHandle
  * @param {string} [prefix]
  * @returns {Promise<Map<string, {file: File, path: string}>>}
@@ -108,7 +111,7 @@ async function walkDir(dirHandle, prefix = '') {
 }
 
 /**
- * Строит ФС-снимок по списку файлов.
+ * Builds a filesystem snapshot from a list of files.
  * @param {Map<string, {file: File, path: string}>} found
  */
 async function buildSnapshot(found) {
@@ -118,12 +121,12 @@ async function buildSnapshot(found) {
   const skipped = [];
 
   for (const [path, { file }] of found) {
-    if (file.size === 0) { skipped.push({ path, why: 'пустой' }); continue; }
-    if (file.size > 64 * 1024 * 1024) { skipped.push({ path, why: 'больше 64 МБ' }); continue; }
+    if (file.size === 0) { skipped.push({ path, why: 'empty' }); continue; }
+    if (file.size > 64 * 1024 * 1024) { skipped.push({ path, why: 'larger than 64 MB' }); continue; }
 
     const head = new Uint8Array(await file.slice(0, 64).arrayBuffer());
     const format = detect(path, head);
-    if (!isSupported(format)) { skipped.push({ path, why: `формат ${format}` }); continue; }
+    if (!isSupported(format)) { skipped.push({ path, why: `${format} format` }); continue; }
 
     const bytes = new Uint8Array(await file.arrayBuffer());
     const hash = await hashBytes(crypto.subtle, bytes);
@@ -142,52 +145,54 @@ async function buildSnapshot(found) {
 function makeReader(found) {
   return async (path) => {
     const rec = found.get(path);
-    if (!rec) throw new Error(`файл исчез: ${path}`);
+    if (!rec) throw new Error(`the file vanished: ${path}`);
     const bytes = new Uint8Array(await rec.file.arrayBuffer());
     const format = detect(path, bytes.subarray(0, 64));
     const info = formatInfo(format);
     if (info.kind === 'text') return new TextDecoder('utf-8').decode(bytes);
     if (info.kind === 'pdf') {
       const { extractPdfText, looksEmpty } = await import('./pdf-web.js');
-      // 🔴 AWAIT ОБЯЗАТЕЛЕН: браузерная версия извлечения асинхронна
-      // (DecompressionStream), и без await в text попадал Promise.
-      // String(Promise) = '[object Promise]' — ровно 15 символов, что
-      // короче порога looksEmpty, поэтому КАЖДЫЙ PDF отвергался как
-      // «скан без текстового слоя». Отказ молчаливый: сообщение звучало
-      // правдоподобно, и дефект выглядел как ограничение формата.
+      // 🔴 AWAIT IS MANDATORY: the browser extraction is asynchronous
+      // (DecompressionStream), and without await a Promise landed in
+      // text. String(Promise) = '[object Promise]' — exactly 15
+      // characters, which is below the looksEmpty threshold, so EVERY
+      // PDF was rejected as "a scan with no text layer". The failure
+      // was silent: the message sounded plausible, and the defect
+      // looked like a limitation of the format.
       const text = await extractPdfText(bytes);
       if (looksEmpty(text)) {
         throw new Error(
-          `${path}: в PDF нет текстового слоя (похоже на скан). `
-          + `Распознавание картинок доступно в десктопной версии.`,
+          `${path}: the PDF has no text layer (it looks like a scan). `
+          + `Image recognition is available in the desktop version.`,
         );
       }
       return text;
     }
 
     if (info.kind === 'image') {
-      // Распознать текст на картинке в браузере нечем: tesseract — это
-      // системная утилита, а tesseract.js потянул бы 5 МБ WASM плюс
-      // языковые модели по 2-15 МБ каждая. Отказываем ЧЕСТНО, с
-      // указанием, где это работает, вместо молчаливого пропуска.
+      // There is nothing to recognise text on an image with in the
+      // browser: tesseract is a system utility, and tesseract.js would
+      // pull in 5 MB of WASM plus language models of 2-15 MB each. We
+      // refuse HONESTLY, saying where it does work, instead of
+      // silently skipping.
       throw new Error(
-        `${path}: распознавание текста на изображениях доступно только `
-        + `в десктопной версии (нужен tesseract)`,
+        `${path}: text recognition in images is available only `
+        + `in the desktop version (tesseract is required)`,
       );
     }
 
     if (info.kind === 'audio' || info.kind === 'video') {
       throw new Error(
-        `${path}: расшифровка аудио и видео доступна только в десктопной `
-        + `версии (нужен ffmpeg)`,
+        `${path}: audio and video transcription is available only in the `
+        + `desktop version (ffmpeg is required)`,
       );
     }
 
-    throw new Error(`${path}: формат ${format} не поддерживается`);
+    throw new Error(`${path}: the ${format} format is not supported`);
   };
 }
 
-// ---------- сохранение ----------
+// ---------- persistence ----------
 
 async function persist() {
   if (!state.store || !state.engine) return;
@@ -215,19 +220,20 @@ async function restore() {
   return true;
 }
 
-// ---------- история поисков ----------
+// ---------- search history ----------
 
 /**
- * Запись истории в IndexedDB.
+ * Writing the history into IndexedDB.
  *
- * В бинаре история пишется файлами в searches/, но в браузере доступ к
- * папке даётся ТОЛЬКО НА ЧТЕНИЕ (showDirectoryPicker mode:'read'), и
- * писать рядом с документами нельзя без отдельного разрешения.
- * localStorage не подходит: лимит ~5 МБ и только строки, а цитаты
- * бывают длинными.
+ * In the binary the history is written as files into searches/, but in
+ * the browser folder access is granted READ-ONLY
+ * (showDirectoryPicker mode:'read'), and writing next to the documents
+ * is impossible without a separate permission. localStorage is not
+ * suitable: a ~5 MB limit and strings only, while citations can be
+ * long.
  *
- * Формат совпадает с файловым: { "<промпт>": { "<путь>": "<текст>" } } —
- * чтобы историю можно было выгрузить и сравнить с бинарём.
+ * The format matches the file one: { "<prompt>": { "<path>": "<text>" } }
+ * — so the history can be exported and compared with the binary's.
  */
 async function saveSearchHistory(prompt, citations) {
   if (!state.store) return;
@@ -242,33 +248,33 @@ async function saveSearchHistory(prompt, citations) {
   const byPath = {};
   for (const c of citations) {
     const key = sourceLabel(c.chunk);
-    // Несколько фрагментов одного файла склеиваются, сохраняя порядок
-    // ранжирования, иначе часть результатов потерялась бы
+    // Several chunks of one file are joined, preserving the ranking
+    // order, otherwise part of the results would be lost
     byPath[key] = byPath[key] ? `${byPath[key]}\n\n---\n\n${c.chunk.text}` : c.chunk.text;
   }
 
   try {
     await state.store.setMeta(`search:${ts}`, { [prompt]: byPath });
   } catch (e) {
-    // История — вспомогательная вещь: её отказ не должен ломать поиск
-    console.warn('история не сохранена:', e);
+    // The history is an auxiliary thing: its failure must not break search
+    console.warn('history not saved:', e);
   }
 }
 
-/** Выгрузка истории: для сверки с бинарём и анализа. */
+/** Exporting the history: for comparison with the binary and for analysis. */
 async function exportHistory() {
   if (!state.store) return [];
   return state.store.listMeta('search:');
 }
 
-// ---------- интерфейс ----------
+// ---------- the interface ----------
 
 /**
- * Включает кнопки шапки.
+ * Enables the header buttons.
  *
- * Отключены до появления движка: нажатие «проиндексировать» без
- * выбранной папки не имеет смысла, а отключённая кнопка объясняет это
- * лучше, чем сообщение об ошибке после клика.
+ * They are disabled until the engine exists: pressing "index" with no
+ * folder chosen makes no sense, and a disabled button explains that
+ * better than an error message after the click.
  */
 function syncTopButtons() {
   const ready = state.engine !== null;
@@ -283,21 +289,21 @@ function refreshStats() {
   ui.statChunks.textContent = String(e.chunkCount);
   ui.statDir.textContent = state.root;
   ui.status.classList.remove('hidden');
-  // Панель поиска появляется только когда есть что искать
+  // The search panel appears only when there is something to search
   ui.searchRoot.classList.toggle('hidden', e.chunkCount === 0);
   ui.setup.classList.add('hidden');
   syncTopButtons();
   mountSearchOnce();
 }
 
-/** React монтируется один раз: повторный createRoot на том же узле — ошибка. */
+/** React is mounted once: a second createRoot on the same node is an error. */
 let searchUi = null;
 function mountSearchOnce() {
   if (searchUi) return;
   searchUi = mountSearch(ui.searchRoot, {
     async onSearch(query, opts) {
       const e = state.engine;
-      if (!e) throw new Error('движок не готов');
+      if (!e) throw new Error('the engine is not ready');
       return e.search(query, {
         k: 5,
         expand: opts.expand,
@@ -313,15 +319,15 @@ function mountSearchOnce() {
 
 
 
-// ---------- действия ----------
+// ---------- actions ----------
 
-/** Есть ли Android-мост (APK-сборка). */
+/** Whether the Android bridge is present (the APK build). */
 const hasNative = () => typeof (/** @type {any} */ (window).Native) !== 'undefined';
 
 /**
- * Файлы из Android SAF. В WebView нет File System Access API, поэтому
- * дерево обходится нативно, а содержимое приходит base64 через мост —
- * JS-интерфейс Android не умеет передавать бинарные данные.
+ * Files from Android SAF. A WebView has no File System Access API, so
+ * the tree is walked natively and the contents arrive as base64 through
+ * the bridge — Android's JS interface cannot pass binary data.
  * @returns {Promise<Map<string, {file: File, path: string}>>}
  */
 async function nativeFiles() {
@@ -347,21 +353,21 @@ async function nativeFiles() {
 async function pickFolder() {
   if (hasNative()) {
     /** @type {any} */ (window).Native.pickFolder();
-    return; // продолжение в window.__onFolderPicked
+    return; // continued in window.__onFolderPicked
   }
   if (!('showDirectoryPicker' in window)) {
     ui.fallbackNote.classList.remove('hidden');
-    toast('Выбор папки недоступен — добавьте файлы', true);
+    toast('Choosing a folder is unavailable — add files instead', true);
     return;
   }
   try {
     state.dirHandle = await /** @type {any} */ (window).showDirectoryPicker({ mode: 'read' });
   } catch {
-    return; // пользователь отменил
+    return; // the user cancelled
   }
   state.root = state.dirHandle.name;
   await initEngine();
-  toast(`папка: ${state.root}`);
+  toast(`folder: ${state.root}`);
   await runIndex();
 }
 
@@ -376,7 +382,7 @@ async function initEngine() {
 
 async function runIndex() {
   const e = state.engine;
-  if (!e) { toast('сначала выберите папку', true); return; }
+  if (!e) { toast('choose a folder first', true); return; }
 
   ui.index.disabled = true;
   ui.progress.classList.remove('hidden');
@@ -394,14 +400,14 @@ async function runIndex() {
       const name = p.file ? p.file.split('/').pop() : '';
       ui.progressText.textContent =
         p.phase === 'embed' ? `${name}: ${p.done}/${p.total}` :
-        p.phase === 'read' ? `чтение ${name}` : 'готово';
+        p.phase === 'read' ? `reading ${name}` : 'done';
     });
 
     await persist();
     refreshStats();
     ui.diff.textContent = res.summary +
-      (skipped.length ? ` · пропущено ${skipped.length}` : '');
-    toast('индекс обновлён');
+      (skipped.length ? ` · skipped ${skipped.length}` : '');
+    toast('index updated');
   } catch (err) {
     toast(String(
 async function runReset() {
@@ -415,16 +421,16 @@ async function runReset() {
   ui.searchRoot.classList.add('hidden');
   ui.setup.classList.remove('hidden');
   syncTopButtons();
-  toast('индекс сброшен');
+  toast('index reset');
 }
 
-// ---------- события ----------
+// ---------- events ----------
 
 ui.pick.addEventListener('click', pickFolder);
 ui.folder.addEventListener('click', pickFolder);
 ui.index.addEventListener('click', runIndex);
 ui.reset.addEventListener('click', runReset);
-// Те же действия из шапки: доступны, не прокручивая страницу
+// The same actions from the header: available without scrolling the page
 ui.indexTop.addEventListener('click', runIndex);
 ui.resetTop.addEventListener('click', runReset);
 ui.files.addEventListener('click', () => ui.fileInput.click());
@@ -433,19 +439,19 @@ ui.fileInput.addEventListener('change', async () => {
   state.files = new Map(
     [...list].map((f) => [f.name, { file: f, path: f.name }]),
   );
-  state.root = `${list.length} файлов`;
+  state.root = `${list.length} files`;
   await initEngine();
   await runIndex();
 });
 
-// Вызывается из MainActivity после выбора папки в системном SAF
+// Called from MainActivity after a folder is chosen in the system SAF
 /** @type {any} */ (window).__onFolderPicked = async () => {
-  state.root = 'выбранная папка';
+  state.root = 'the chosen folder';
   await initEngine();
   await runIndex();
 };
 
-// Аппаратная кнопка Back: true = мы что-то закрыли, false = выходим
+// The hardware Back button: true = we closed something, false = we exit
 /** @type {any} */ (window).__onBack = () => {
   if (ui.results.innerHTML !== '') {
     ui.results.innerHTML = '';

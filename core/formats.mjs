@@ -1,18 +1,20 @@
-// Реестр форматов: какой парсер отвечает за расширение, и КАКОЙ ОН ВЕРСИИ.
+// The format registry: which parser is responsible for an extension,
+// and WHICH VERSION IT IS.
 //
-// Версия — не косметика. Когда парсер PDF улучшается, содержимое файлов
-// не меняется => хэши прежние => diff скажет «работы нет», и индекс навсегда
-// останется построенным старой, худшей версией. Поэтому условие устаревания:
-//     хэш изменился  ИЛИ  parserVersion вырос
-// Это и есть причина, по которой реестр лежит отдельной таблицей, а версия
-// парсера пишется в запись о файле.
+// The version is not cosmetic. When the PDF parser improves, file
+// contents do not change => the hashes stay the same => the diff says
+// "no work to do", and the index stays built by the old, worse version
+// forever. Hence the staleness condition:
+//     the hash changed  OR  parserVersion grew
+// That is exactly why the registry lives in a separate table and the
+// parser version is written into the file's record.
 //
-// Определение формата идёт по СОДЕРЖИМОМУ (magic bytes), а расширение —
-// лишь подсказка: на Android файлы приезжают как `document(1)` без
-// расширения, а `.txt` сплошь и рядом оказывается PDF-ом.
+// Format detection goes BY CONTENT (magic bytes), while the extension
+// is only a hint: on Android files arrive as `document(1)` with no
+// extension, and a `.txt` turns out to be a PDF all the time.
 
 /**
- * Сигнатуры: [смещение, байты, формат]. Порядок = приоритет.
+ * Signatures: [offset, bytes, format]. The order is the priority.
  * @type {ReadonlyArray<readonly [number, readonly number[], import('../types/index.js').Format]>}
  */
 const MAGIC = /** @type {const} */ ([
@@ -21,13 +23,13 @@ const MAGIC = /** @type {const} */ ([
   [0, [0x89, 0x50, 0x4e, 0x47], 'png'],
   [0, [0x47, 0x49, 0x46, 0x38], 'gif'],
   [0, [0x42, 0x4d], 'bmp'],
-  [0, [0x50, 0x4b, 0x03, 0x04], 'zip'],          // docx/xlsx/epub тоже
+  [0, [0x50, 0x4b, 0x03, 0x04], 'zip'],          // docx/xlsx/epub as well
   [8, [0x57, 0x45, 0x42, 0x50], 'webp'],         // RIFF....WEBP
   [4, [0x66, 0x74, 0x79, 0x70], 'heic'],         // ....ftyp
 ]);
 
 /**
- * Формат по первым байтам. null если не опознан.
+ * The format from the first bytes. null when unrecognised.
  * @param {Uint8Array} bytes
  * @returns {import('../types/index.js').Format | null}
  */
@@ -44,7 +46,7 @@ export function sniff(bytes) {
 }
 
 /**
- * Расширение в нижнем регистре без точки, либо ''.
+ * The extension, lowercased and without the dot, or ''.
  * @param {string} path
  * @returns {string}
  */
@@ -62,11 +64,12 @@ const EXT_MAP = {
   jpg: 'jpeg', jpeg: 'jpeg', png: 'png', gif: 'gif', bmp: 'bmp',
   webp: 'webp', heic: 'heic', heif: 'heic', tif: 'tiff', tiff: 'tiff',
   docx: 'zip', epub: 'zip',
-  // 🔴 Аудио и видео ЗНАЕТ ядро, а не только src/extract.ts. Раньше их
-  // здесь не было, и веб-версия классифицировала mp3 как 'unknown' —
-  // то есть вместо внятного «расшифровка доступна в десктопной версии»
-  // пользователь получал «формат не поддерживается». Расхождение между
-  // ядром и платформенным слоем: одна таблица форматов, а не две.
+  // 🔴 Audio and video are KNOWN TO THE CORE, not only to
+  // src/extract.ts. They used to be absent here, and the web version
+  // classified mp3 as 'unknown' — so instead of a clear "transcription
+  // is available in the desktop version" the user got "format not
+  // supported". A divergence between the core and the platform layer:
+  // one format table, not two.
   mp3: 'audio', wav: 'audio', m4a: 'audio', flac: 'audio', ogg: 'audio',
   opus: 'audio', aac: 'audio', wma: 'audio', aiff: 'audio',
   mp4: 'video', mkv: 'video', mov: 'video', avi: 'video', webm: 'video',
@@ -74,9 +77,9 @@ const EXT_MAP = {
 };
 
 /**
- * Итоговый формат. Содержимое ПЕРЕВЕШИВАЕТ расширение, потому что
- * расширение подделывается и теряется, а magic bytes — нет.
- * Текст не имеет сигнатуры, поэтому распознаётся отдельно.
+ * The resulting format. Content OUTWEIGHS the extension, because an
+ * extension can be faked or lost while magic bytes cannot.
+ * Text has no signature, so it is detected separately.
  * @param {string} path
  * @param {Uint8Array | null | undefined} bytes
  * @returns {import('../types/index.js').Format}
@@ -90,15 +93,16 @@ export function detect(path, bytes) {
 }
 
 /**
- * Эвристика «это текст»: нет нулевых байтов и мало управляющих символов
- * в первом килобайте. UTF-8 с кириллицей проходит, бинарь — нет.
+ * The "this is text" heuristic: no zero bytes and few control
+ * characters in the first kilobyte. UTF-8 with Cyrillic passes, a
+ * binary does not.
  * @param {Uint8Array} bytes
  * @param {number} [probe]
  * @returns {boolean}
  */
 export function looksLikeText(bytes, probe = 1024) {
   const n = Math.min(bytes.length, probe);
-  if (n === 0) return true; // пустой файл — безвредный текст
+  if (n === 0) return true; // an empty file is harmless text
   let ctrl = 0;
   for (let i = 0; i < n; i++) {
     const b = bytes[i];
@@ -109,21 +113,21 @@ export function looksLikeText(bytes, probe = 1024) {
   return ctrl / n < 0.05;
 }
 
-/** Группы: как файл вообще превращается в текст. */
+/** Groups: how a file turns into text at all. */
 /** @type {Record<import('../types/index.js').Kind, import('../types/index.js').Kind>} */
 export const KIND = {
-  text: 'text',     // читается напрямую
-  pdf: 'pdf',       // слой текста, иначе OCR постранично
-  image: 'image',   // только OCR
-  audio: 'audio',   // расшифровка речи
-  video: 'video',   // дорожка -> расшифровка речи
+  text: 'text',     // read directly
+  pdf: 'pdf',       // the text layer, otherwise OCR page by page
+  image: 'image',   // OCR only
+  audio: 'audio',   // speech transcription
+  video: 'video',   // the track -> speech transcription
   archive: 'archive',
   unknown: 'unknown',
 };
 
 /**
- * Реестр. parserVersion поднимается РУКАМИ при изменении парсера —
- * это и запускает переиндексацию только затронутых файлов.
+ * The registry. parserVersion is raised BY HAND when a parser changes
+ * — that is what triggers reindexing of the affected files only.
  * @type {Record<import('../types/index.js').Format, import('../types/index.js').FormatInfo>}
  */
 export const REGISTRY = {
@@ -152,7 +156,7 @@ export function formatInfo(fmt) {
 }
 
 /**
- * Поддерживается ли формат вообще.
+ * Whether the format is supported at all.
  * @param {string} fmt
  * @returns {boolean}
  */
@@ -161,8 +165,8 @@ export function isSupported(fmt) {
 }
 
 /**
- * Версия парсера для файла — входит в условие переиндексации
- * наравне с хэшем содержимого.
+ * The parser version for a file — part of the reindexing condition
+ * alongside the content hash.
  * @param {string} fmt
  * @returns {number}
  */
@@ -171,8 +175,8 @@ export function parserVersionFor(fmt) {
 }
 
 /**
- * Устарел ли разбор файла.
- * Два независимых повода: другое содержимое ЛИБО более новый парсер.
+ * Whether a file's parse is stale.
+ * Two independent reasons: different content OR a newer parser.
  * @param {{hash: string, format: string}} now
  * @param {{hash: string, parserVersion?: number} | null | undefined} prev
  * @returns {boolean}

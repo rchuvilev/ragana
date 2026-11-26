@@ -1,15 +1,16 @@
-name: Публикация веб-версии
+name: Publish the web version
 
-# Собирает dist-webpage и публикует на GitHub Pages.
+# Builds dist-webpage and publishes it to GitHub Pages.
 #
-# Сборка идёт в CI, а не коммитом готовых файлов: иначе dist-webpage
-# пришлось бы держать в репозитории, и он расходился бы с исходниками
-# при каждой правке core/ — ошибку такого рода замечают поздно.
+# The build runs in CI rather than being committed as finished files:
+# otherwise dist-webpage would have to live in the repository and would
+# drift from the sources on every change to core/ — a mistake of that
+# kind gets noticed late.
 
 on:
   push:
     branches: [main]
-    # Пересобираем только когда менялось то, что попадает на страницу
+    # Rebuild only when something that reaches the page has changed
     paths:
       - 'core/**'
       - 'web/**'
@@ -24,8 +25,8 @@ permissions:
   pages: write
   id-token: write
 
-# Параллельные публикации отменяют друг друга: на Pages имеет смысл
-# только последняя версия.
+# Parallel publications cancel each other: on Pages only the latest
+# version makes sense.
 concurrency:
   group: pages
   cancel-in-progress: true
@@ -40,28 +41,29 @@ jobs:
         with:
           bun-version: latest
 
-      - name: ImageMagick для иконок PWA
+      - name: ImageMagick for the PWA icons
         run: sudo apt-get update && sudo apt-get install -y imagemagick
 
-      - name: Сборка
+      - name: Build
         run: bun scripts/build-webpage.ts
 
-      - name: Проверка состава
-        # Доказываем, что собралось ожидаемое, а не пустая папка:
-        # actions/upload-pages-artifact молча примет и её.
+      - name: Check the contents
+        # We prove that what was built is what was expected and not an
+        # empty folder: actions/upload-pages-artifact would silently
+        # accept that too.
         run: |
           set -e
           for f in index.html app.js style.css pdf-web.js \
                    manifest.webmanifest sw.js core/engine.mjs core/vector.mjs; do
-            test -s "dist-webpage/$f" || { echo "нет файла: $f"; exit 1; }
+            test -s "dist-webpage/$f" || { echo "missing file: $f"; exit 1; }
           done
           COUNT=$(find dist-webpage -type f | wc -l)
-          echo "файлов: $COUNT"
-          test "$COUNT" -ge 15 || { echo "слишком мало файлов"; exit 1; }
+          echo "files: $COUNT"
+          test "$COUNT" -ge 15 || { echo "too few files"; exit 1; }
           grep -q 'manifest.webmanifest' dist-webpage/index.html \
-            || { echo "манифест не подключён к странице"; exit 1; }
+            || { echo "the manifest is not wired into the page"; exit 1; }
           grep -q "serviceWorker" dist-webpage/index.html \
-            || { echo "service worker не подключён"; exit 1; }
+            || { echo "the service worker is not wired in"; exit 1; }
 
       - uses: actions/configure-pages@v5
 

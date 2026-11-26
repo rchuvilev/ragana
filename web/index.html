@@ -13,36 +13,37 @@
     <img src="icon.png" alt="" class="logo" width="28" height="28">
     <h1>ragana</h1>
   </div>
-  <!-- Кнопки в шапке, а не только в скрытой секции: индексация и сброс
-       нужны в любой момент, а секция состояния появляется лишь после
-       выбора папки. Отключены до загрузки движка. -->
+  <!-- Buttons in the header and not only in the hidden section:
+       indexing and reset are needed at any moment, while the status
+       section appears only after a folder is chosen. Disabled until the
+       engine has loaded. -->
   <div class="bar-actions">
-    <button id="btn-folder" class="ghost icon-btn" title="Выбрать папку">📁</button>
-    <button id="btn-index-top" class="ghost icon-btn" title="Проиндексировать изменения" disabled>⟳</button>
-    <button id="btn-reset-top" class="ghost icon-btn danger" title="Сбросить индекс" disabled>🗑</button>
+    <button id="btn-folder" class="ghost icon-btn" title="Choose a folder">📁</button>
+    <button id="btn-index-top" class="ghost icon-btn" title="Index the changes" disabled>⟳</button>
+    <button id="btn-reset-top" class="ghost icon-btn danger" title="Reset the index" disabled>🗑</button>
   </div>
 </header>
 
 <main>
   <section id="setup" class="card">
-    <p class="muted">Выберите папку с документами. Файлы не покидают устройство.</p>
-    <button id="btn-pick" class="primary">Выбрать папку</button>
+    <p class="muted">Choose a folder with documents. The files never leave your device.</p>
+    <button id="btn-pick" class="primary">Choose a folder</button>
     <p id="fallback-note" class="muted small hidden">
-      Браузер не поддерживает выбор папки — используйте добавление файлов.
+      This browser does not support choosing a folder — add files instead.
       <input type="file" id="file-input" multiple hidden>
-      <button id="btn-files" class="ghost">Добавить файлы</button>
+      <button id="btn-files" class="ghost">Add files</button>
     </p>
   </section>
 
   <section id="status" class="card hidden">
     <div class="row">
-      <div><strong id="stat-files">0</strong><span class="muted"> файлов</span></div>
-      <div><strong id="stat-chunks">0</strong><span class="muted"> фрагментов</span></div>
+      <div><strong id="stat-files">0</strong><span class="muted"> files</span></div>
+      <div><strong id="stat-chunks">0</strong><span class="muted"> chunks</span></div>
       <div id="stat-dir" class="muted small ellipsis"></div>
     </div>
     <div class="actions">
-      <button id="btn-index" class="primary">Проиндексировать изменения</button>
-      <button id="btn-reset" class="ghost danger">Сбросить</button>
+      <button id="btn-index" class="primary">Index the changes</button>
+      <button id="btn-reset" class="ghost danger">Reset</button>
     </div>
     <div id="progress" class="progress hidden">
       <div class="track"><div id="bar" class="fill"></div></div>
@@ -51,9 +52,10 @@
     <div id="diff" class="muted small"></div>
   </section>
 
-  <!-- Панель поиска и вывод цитат монтирует React (web/ui.js).
-       Выбор папки и индексация остались на обычном DOM: переписывать
-       работающее ради единообразия незачем. -->
+  <!-- The search panel and the citation output are mounted by React
+       (web/ui.js). Folder selection and indexing stayed on plain DOM:
+       there is no reason to rewrite what works for the sake of
+       uniformity. -->
   <div id="search-root" class="hidden"></div>
 </main>
 

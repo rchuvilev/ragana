@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
-// Собирает всё, что возможно на текущей машине.
+// Builds everything that is possible on the current machine.
 //
-// Кросс-сборка бинарей работает: Bun скачивает рантайм нужной платформы.
-// Но иконка Windows вшивается только ПРИ СБОРКЕ НА WINDOWS, а бандл .app
-// подписывается только на macOS — об этом сообщается по ходу, а не
-// замалчивается.
+// Cross-building the binaries works: Bun downloads the runtime for the
+// target platform. But the Windows icon is embedded only WHEN BUILDING
+// ON WINDOWS, and the .app bundle is signed only on macOS — this is
+// reported as it goes instead of being hushed up.
 
 import { C, say, mb, ROOT } from './common.ts';
 import { join } from 'node:path';
@@ -36,11 +36,11 @@ for (const [id, args] of steps) {
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   results.push({
     id, ok: code === 0,
-    note: code === 0 ? `${secs} с` : `код ${code}`,
+    note: code === 0 ? `${secs} s` : `code ${code}`,
   });
 }
 
-console.log(C.b('\n=== итог'));
+console.log(C.b('\n=== summary'));
 let failed = 0;
 for (const r of results) {
   const mark = r.ok ? C.g('✓') : C.r('✗');
@@ -48,12 +48,12 @@ for (const r of results) {
   if (!r.ok) failed++;
 }
 
-// Сводка по размерам: полезно сразу видеть, не раздулась ли сборка
+// A size summary: it is useful to see at once whether a build has bloated
 const dists = [
   'dist-mac-intel', 'dist-mac-silicon', 'dist-win', 'dist-linux',
   'dist-webpage', 'dist-npm', 'dist-plugin',
 ];
-console.log(C.b('\n=== папки'));
+console.log(C.b('\n=== folders'));
 for (const d of dists) {
   const proc = Bun.spawnSync(['du', '-sb', join(ROOT, d)]);
   if (proc.exitCode !== 0) continue;
@@ -62,7 +62,7 @@ for (const d of dists) {
 }
 
 if (failed > 0) {
-  console.log(C.r(`\nне собралось целей: ${failed}`));
+  console.log(C.r(`\ntargets that failed: ${failed}`));
   process.exit(1);
 }
-console.log(C.g('\nвсе цели собраны'));
+console.log(C.g('\nevery target built'));

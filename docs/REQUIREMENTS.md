@@ -1,170 +1,179 @@
-# Требования
+# Requirements
 
-Источник: запрос пользователя от 2026-11-25. Цель — **RAG-инструмент, который
-подключается к любой модели в пайплайн**: даём промпт, получаем результат,
-добавляем к промпту в контекст и передаём рабочей модели (Claude, Codex,
-локальная — безразлично).
+Source: the user's request of 2026-11-25. The goal is a **RAG tool that
+plugs into any model's pipeline**: we give it a prompt, get a result,
+add it to the prompt as context and pass it on to the working model
+(Claude, Codex, a local one — it does not matter).
 
-## Форма поставки
+## Form of delivery
 
-Единый исполняемый файл через `bun build --compile`.
-Проверено на этом устройстве: aarch64/musl, бинарь 75 МБ, аргументы принимает.
+A single executable through `bun build --compile`.
+Verified on this device: aarch64/musl, a 75 MB binary that accepts
+arguments.
 
-Платформа — **десктоп**. APK отложен по решению пользователя.
+The platform is the **desktop**. The APK is postponed by the user's
+decision.
 
-## Раскладка на диске
+## On-disk layout
 
-Создаётся при первом запуске **рядом с исполняемым файлом**:
+Created on first run **next to the executable**:
 
 ```
-<каталог бинаря>/
+<the binary's directory>/
 └── ragana/
-    ├── ragana-db.sqlite      база RAG (векторы, чанки)
-    ├── knowledgebase/        сюда пользователь кладёт документы
-    ├── knowledgebase.json    реестр файлов для частичной индексации
-    └── searches/             история поисков
+    ├── ragana-db.sqlite      the RAG database (vectors, chunks)
+    ├── knowledgebase/        where the user puts documents
+    ├── knowledgebase.json    the file registry for incremental indexing
+    └── searches/             the search history
 ```
 
-Правописание: `knowledgebase` — слитно, это устоявшийся термин
-(ср. `codebase`). Вариант `knowledge-base` тоже корректен, но слитный
-короче и совпадает с именем JSON-файла.
+Spelling: `knowledgebase` is one word, an established term
+(cf. `codebase`). The `knowledge-base` variant is also correct, but the
+single word is shorter and matches the JSON file's name.
 
-## Флаги
+## Flags
 
-| флаг | действие |
+| flag | action |
 |---|---|
-| `--index` | переиндексация папки `knowledgebase` |
-| `--search <промпт>` | RAG-поиск |
-| `--add <путь>` | добавить внешнюю папку или файл ссылкой |
-| `--open` | открыть папку документов в файловом менеджере |
-| `--gui` | TUI-режим |
+| `--index` | reindex the `knowledgebase` folder |
+| `--search <prompt>` | RAG search |
+| `--add <path>` | add an outside folder or file by link |
+| `--open` | open the documents folder in the file manager |
+| `--gui` | TUI mode |
 
-Если флагов несколько — **используется только первый**.
-Запуск без флагов (или кликом) = `--gui`.
+When several flags are given, **only the first one is used**.
+Launching with no flags (or by a double click) equals `--gui`.
 
-### `--add` (запрос пользователя от 2026-11-26)
+### `--add` (the user's request of 2026-11-26)
 
-В `knowledgebase` кладётся **симлинк**, а не копия: архив на десятки
-гигабайт копировать некуда, а правка оригинала должна подхватываться
-переиндексацией — с копией пришлось бы сверять два состояния.
+A **symlink** is placed into `knowledgebase`, not a copy: there is
+nowhere to copy an archive of tens of gigabytes, and an edit to the
+original has to be picked up by reindexing — with a copy you would have
+to compare two states.
 
-Расшифровки (`.md`) при этом ложатся по-разному, и это следствие правила
-«путь расшифровки = путь документа + `.md`», а не отдельное решение:
+The transcripts (`.md`) then land differently, and that is a consequence
+of the rule "a transcript's path = the document's path + `.md`", not a
+separate decision:
 
-| добавлено | где окажется расшифровка |
+| what was added | where the transcript ends up |
 |---|---|
-| папка | внутри неё, рядом с оригиналом |
-| файл | в `knowledgebase`, рядом со ссылкой |
+| a folder | inside it, next to the original |
+| a file | in `knowledgebase`, next to the link |
 
-Обход папки документов идёт по ссылкам (`scanDocs`), иначе добавленное
-было бы невидимо для индексации. Цель внутри `knowledgebase` отвергается:
-документ попал бы в индекс дважды, под двумя путями.
+The documents folder is walked through the links (`scanDocs`), otherwise
+what was added would be invisible to indexing. A target inside
+`knowledgebase` is rejected: the document would enter the index twice,
+under two paths.
 
-`--status` показывает ссылки и их цели, помечая оборванные. Цели читаются
-с диска (`readlink`), а не хранятся в `knowledgebase.json`: записанный путь
-мог бы разойтись с действительностью, а ключом реестра остаётся
-ОТНОСИТЕЛЬНЫЙ путь — он же идентификатор документа в базе (`chunk.path`),
-и рабочее место от этого остаётся переносимым.
+`--status` shows the links and their targets, marking the broken ones.
+The targets are read from disk (`readlink`) rather than stored in
+`knowledgebase.json`: a recorded path could drift from reality, while
+the registry's key stays the RELATIVE path — which is also the
+document's identifier in the database (`chunk.path`), and that keeps the
+workspace portable.
 
-## Реестр `knowledgebase.json`
+## The `knowledgebase.json` registry
 
 ```jsonc
 {
-  // пути, подходящие под регэксп, не индексируются; "" = ничего не исключать
-  "excludeFileRegex": "\\.(css|min\\.js)$|^черновики/",
-  // файлы крупнее указанного числа мегабайт пропускаются; 0 = без предела
+  // paths matching the regexp are not indexed; "" excludes nothing
+  "excludeFileRegex": "\\.(css|min\\.js)$|^drafts/",
+  // files larger than this many megabytes are skipped; 0 means no limit
   "excludeFileMoreXMb": 1.5,
   "filesProcessed": {
-    "relative/path/file.pdf": "<хэш>"
+    "relative/path/file.pdf": "<hash>"
   }
 }
 ```
 
-Файл создаётся при первом запуске **сразу со значениями по умолчанию**
-(`""` и `1.5`), чтобы правила были видны, а не только задокументированы.
-Порог в 1.5 МБ взят из наблюдения: текстовый файл крупнее — это уже
-выгрузка, а не документ (styles.txt на 3.7 МБ дал 4292 фрагмента и около
-сорока минут эмбеддинга минифицированного CSS).
+The file is created on first run **with the defaults already in place**
+(`""` and `1.5`) so the rules are visible rather than merely documented.
+The 1.5 MB threshold comes from an observation: a text file larger than
+that is already a dump and not a document (a 3.7 MB styles.txt produced
+4292 chunks and about forty minutes of embedding minified CSS).
 
-Ключ в `filesProcessed` — относительный путь, значение — хэш. Файл
-переиндексируется, если:
-- ключа нет в реестре (новый файл), **или**
-- хэш изменился (файл правлен).
+A key in `filesProcessed` is a relative path, the value a hash. A file
+is reindexed when:
+- the key is absent from the registry (a new file), **or**
+- the hash changed (the file was edited).
 
-Ключи, исчезнувшие с диска → чанки удаляются из базы. Отсеянный правилом
-файл выглядит как исчезнувший, поэтому **правило действует и задним
-числом**: добавили `excludeFileRegex` — уже проиндексированное по нему
-уходит из базы на следующем `--index`.
+Keys that disappeared from disk → the chunks are removed from the
+database. A file filtered out by a rule looks as if it had vanished, so
+**the rule applies retroactively**: add an `excludeFileRegex` and
+whatever already matched it leaves the database on the next `--index`.
 
-Реестр сохраняется **по ходу индексации** (не чаще раза в секунду), а не
-только в конце: иначе прерывание на середине обесценивало бы всю работу.
-`--reset` чистит только `filesProcessed`, правила остаются.
+The registry is saved **as the indexing goes** (no more than once a
+second) rather than only at the end: otherwise an interruption halfway
+would devalue all the work. `--reset` clears only `filesProcessed`, the
+rules stay.
 
-Старый плоский формат `{ "путь": "хэш" }` читается как `filesProcessed`.
+The old flat format `{ "path": "hash" }` reads as `filesProcessed`.
 
-## Подготовительный этап: расшифровка в MD
+## The preparation stage: transcription into MD
 
-Для **всех не-текстовых** файлов рядом создаётся одноимённый `.md`
-(обновляется при изменении оригинала). Векторизация и анализ работают
-**с этим MD**, а не с оригиналом.
+For **every non-text** file a `.md` of the same name is created next to
+it (refreshed when the original changes). Embedding and analysis work
+**on that MD**, not on the original.
 
-### Координаты в MD обязательны
+### Coordinates in the MD are mandatory
 
-Без них цитата не указывает, куда смотреть в исходнике.
+Without them a citation does not say where to look in the source.
 
-| тип | координата | инструмент | проверено |
+| type | coordinate | tool | verified |
 |---|---|---|---|
-| PDF с текстовым слоем | **страница** | `pdftotext -layout` (разделитель `\f`) | ✅ 2 страницы, 4151 + 2508 симв. |
-| PDF-скан | **страница** | `pdftoppm` → `tesseract` | — |
-| изображения, сканы | **страница** (= номер файла/кадра) | `tesseract`, **66 языков** | ✅ «Франшиза составляет 300 евро» символ в символ; рус+англ+нем на одной картинке |
-| аудио | **таймкод** `[начало, конец]` | Whisper через Transformers.js | ✅ отдаёт `chunks[].timestamp` |
-| видео | **таймкод** | `ffmpeg` (дорожка) → Whisper | — |
+| PDF with a text layer | **page** | `pdftotext -layout` (the `\f` separator) | ✅ 2 pages, 4151 + 2508 chars |
+| scanned PDF | **page** | `pdftoppm` → `tesseract` | ✅ 0 chars in the text layer → OCR → the text came back |
+| images, scans | **page** (= the file/frame number) | `tesseract`, **66 languages** | ✅ "Франшиза составляет 300 евро" character for character; rus+eng+deu on one image |
+| audio | **timecode** `[start, end]` | Whisper through Transformers.js | ✅ returns `chunks[].timestamp` |
+| video | **timecode** | `ffmpeg` (the track) → Whisper | — |
 
-Формат заголовка фрагмента в MD: `## [с. N]` или `## [MM:SS–MM:SS]`.
+The format of a chunk's heading in the MD: `## [p. N]` or
+`## [MM:SS–MM:SS]`.
 
-### Замеренная стоимость ASR — причина сделать его опциональным
+### The measured cost of ASR — the reason to make it optional
 
-| модель | загрузка | 3.74 с аудио |
+| model | loading | 3.74 s of audio |
 |---|---|---|
-| whisper-tiny | 24.3 с | 5.7 с |
-| whisper-base | 23.2 с | 16.4 с (**×4.4 реального времени**) |
+| whisper-tiny | 24.3 s | 5.7 s |
+| whisper-base | 23.2 s | 16.4 s (**x4.4 real time**) |
 
-Час видео ≈ 4.5 часа расшифровки. Поэтому аудио/видео обрабатываются
-**по явному согласию**, с предупреждением о времени; по умолчанию `tiny`.
-Tesseract для сравнения — доли секунды на страницу.
+An hour of video is ~4.5 hours of transcription. So audio and video are
+processed **only with explicit consent**, with a warning about the time;
+`tiny` is the default. Tesseract, for comparison, takes fractions of a
+second per page.
 
-ASR подключается как заменяемый модуль: при необходимости скорости
-ставится `whisper.cpp` (55.5k★) вместо Transformers.js.
+ASR is wired in as a replaceable module: should speed be needed,
+`whisper.cpp` (55.5k stars) goes in instead of Transformers.js.
 
-## История поисков
+## The search history
 
-При каждом `--search` пишется
-`searches/<yyyy-mm-dd---hh-mm-ss---ms>.json`:
+On every `--search` a
+`searches/<yyyy-mm-dd---hh-mm-ss---ms>.json` is written:
 
 ```jsonc
 {
-  "<промпт>": {
-    "<путь-к-файлу>": "<результат>"
+  "<prompt>": {
+    "<file-path>": "<result>"
   }
 }
 ```
 
-Результаты ранжированы и отсортированы. Нужно для истории и анализа.
+The results are ranked and sorted. Needed for history and analysis.
 
-## TUI (`--gui`)
+## The TUI (`--gui`)
 
-Кнопки, запускающие **сам бинарь дочерним процессом** с нужным флагом.
-Видно прогресс выполнения и оценку оставшегося времени.
+Buttons that launch **the binary itself as a child process** with the
+right flag. The progress and the estimated time left are visible.
 
-Почему дочерним процессом, а не в том же: индексация идёт минутами и
-может быть прервана; отдельный процесс даёт честный прогресс, возможность
-остановить и изоляцию падения парсера от интерфейса.
+Why a child process and not the same one: indexing runs for minutes and
+can be interrupted; a separate process gives honest progress, the
+ability to stop it, and isolation of a parser crash from the interface.
 
-## Применение в пайплайне
+## Use in a pipeline
 
 ```sh
-ragana --search "условия возврата" --json | <обработка> | claude -p "..."
+ragana --search "return policy" --json | <processing> | claude -p "..."
 ```
 
-Отсюда требование: `--search` обязан иметь машиночитаемый вывод и
-предсказуемый код возврата.
+Hence the requirement: `--search` has to produce machine-readable output
+and a predictable exit code.

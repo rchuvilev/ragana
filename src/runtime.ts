@@ -1,39 +1,43 @@
-// Единая точка загрузки Transformers.js.
+// The single entry point for loading Transformers.js.
 //
-// 🔴 ЭТОТ МОДУЛЬ УСТРАНЯЕТ ТРОЙНОЕ ДУБЛИРОВАНИЕ. Один и тот же набор из
-// четырёх обходов был скопирован в asr.ts, embedder.ts и vision.ts — то
-// есть ошибку в нём пришлось бы править в трёх местах, а расхождение
-// между копиями проявилось бы только в бою.
+// 🔴 THIS MODULE REMOVES A THREEFOLD DUPLICATION. The very same set of
+// four workarounds had been copied into asr.ts, embedder.ts and
+// vision.ts — meaning a bug in it would have to be fixed in three
+// places, and a divergence between the copies would only show up in
+// production.
 //
-// ЧЕТЫРЕ ОБХОДА ДЛЯ ALPINE/MUSL (каждый проверен отказом):
+// FOUR WORKAROUNDS FOR ALPINE/MUSL (each one confirmed by a failure):
 //
-// 1. native onnxruntime-node НЕ ЛИНКУЕТСЯ:
+// 1. The native onnxruntime-node DOES NOT LINK:
 //      Error relocating libonnxruntime.so.1: __getauxval: symbol not found
-//    Это glibc-символ, здесь musl. Отсюда web-сборка вместо node-сборки.
+//    That is a glibc symbol, and this is musl. Hence the web build
+//    instead of the node build.
 //
-// 2. СТАТИЧЕСКИЙ ИМПОРТ web-сборки НЕПРИГОДЕН: при IS_NODE_ENV &&
-//    return_path в loadResourceFile стоит ПУСТАЯ ветка
-//    (transformers.web.js:7578), result остаётся undefined, и всё падает
-//    с 'Unable to get model file path or buffer' — сообщение указывает на
-//    модель, хотя причина в способе загрузки.
+// 2. A STATIC IMPORT of the web build IS UNUSABLE: with IS_NODE_ENV &&
+//    return_path there is an EMPTY branch in loadResourceFile
+//    (transformers.web.js:7578), result stays undefined, and everything
+//    fails with 'Unable to get model file path or buffer' — a message
+//    that points at the model while the cause is the loading method.
 //
-// 3. IS_NODE_ENV вычисляется ОДИН РАЗ при инициализации модуля из
-//    process.release.name, подменить его после импорта нельзя. Поэтому
-//    process.release прячется ДО динамического импорта.
-//    ⚠️ Глобальный Symbol.for('onnxruntime') НЕ годится: он минует блок,
-//    заполняющий supportedDevices, и даёт «Unsupported device: wasm».
+// 3. IS_NODE_ENV is computed ONCE at module initialisation from
+//    process.release.name, and cannot be substituted after the import.
+//    That is why process.release is hidden BEFORE the dynamic import.
+//    ⚠️ A global Symbol.for('onnxruntime') is NOT suitable: it bypasses
+//    the block that fills supportedDevices and yields "Unsupported
+//    device: wasm".
 //
-// 4. numThreads=1 обязателен: ORT создаёт воркер через blob:-URL, который
-//    Bun и Node не грузят ('no available backend found ... protocol
-//    blob:'). В БРАУЗЕРЕ наоборот — там blob: работает и потоки ускоряют.
+// 4. numThreads=1 is mandatory: ORT creates its worker through a blob:
+//    URL, which Bun and Node do not load ('no available backend found
+//    ... protocol blob:'). IN THE BROWSER it is the other way round —
+//    there blob: works and threads speed things up.
 //
-// 5. wasmPaths ДОЛЖЕН быть file://-URL, а не путём: иначе загрузчик
-//    трактует его как https: и уходит за wasm на CDN.
+// 5. wasmPaths MUST be a file:// URL and not a path: otherwise the
+//    loader treats it as https: and goes to a CDN for the wasm.
 
 import { pathToFileURL } from 'node:url';
 import { materializeOrt, materializeLib } from './assets.ts';
 
-/** Загруженная библиотека со всеми нужными классами. */
+/** The loaded library with all the classes we need. */
 export interface Transformers {
   pipeline: (task: string, model: string, opts?: unknown) => Promise<unknown>;
   env: Record<string, never> & Record<string, unknown>;
@@ -46,15 +50,15 @@ export interface Transformers {
   [key: string]: unknown;
 }
 
-/** Кэш: библиотека грузится один раз на процесс. */
+/** Cache: the library is loaded once per process. */
 let cached: Transformers | null = null;
 
 /**
- * Поднимает Transformers.js со всеми обходами.
+ * Brings Transformers.js up with all the workarounds.
  *
- * Возвращает одну и ту же библиотеку при повторных вызовах: её
- * инициализация занимает заметное время, а env — глобальный объект, и
- * повторная настройка затирала бы предыдущую.
+ * Returns the same library on repeated calls: its initialisation takes
+ * noticeable time, and env is a global object, so configuring it again
+ * would overwrite the previous setup.
  */
 export async function loadTransformers(): Promise<Transformers> {
   if (cached) return cached;
@@ -62,15 +66,15 @@ export async function loadTransformers(): Promise<Transformers> {
   const ortDir = await materializeOrt();
   const libPath = await materializeLib();
 
-  // Обход 3: прячем process.release ДО импорта
+  // Workaround 3: hide process.release BEFORE the import
   const savedRelease = process.release;
-  // @ts-expect-error намеренная временная подмена
+  // @ts-expect-error a deliberate temporary substitution
   delete process.release;
   let lib: Transformers;
   try {
     lib = (await import(libPath)) as Transformers;
   } finally {
-    // @ts-expect-error возвращаем на место
+    // @ts-expect-error put it back
     process.release = savedRelease;
   }
 
@@ -79,8 +83,8 @@ export async function loadTransformers(): Promise<Transformers> {
   env.allowLocalModels = true;
   env.localModelPath = '/models/';
 
-  // env.backends.onnx.wasm создаётся ЛЕНИВО: при обращении до
-  // инициализации было 'undefined is not an object'
+  // env.backends.onnx.wasm is created LAZILY: touching it before
+  // initialisation gave 'undefined is not an object'
   env.backends ??= {};
   env.backends.onnx ??= {};
   env.backends.onnx.wasm ??= {};
@@ -88,8 +92,8 @@ export async function loadTransformers(): Promise<Transformers> {
   env.backends.onnx.wasm.proxy = false;
   env.backends.onnx.wasm.wasmPaths = pathToFileURL(ortDir + '/').href;
 
-  // ⚠️ useFS НЕ включать: web-сборка не линкует node:fs, попытка даёт
-  // 'node_fs_default.existsSync is not a function'
+  // ⚠️ Do NOT enable useFS: the web build does not link node:fs, and
+  // trying gives 'node_fs_default.existsSync is not a function'
   env.useFS = false;
 
   cached = lib;
@@ -97,17 +101,20 @@ export async function loadTransformers(): Promise<Transformers> {
 }
 
 /**
- * Перехватывает загрузку файлов модели, отдавая вшитые в бинарь.
+ * Intercepts model file loading and serves the ones embedded into the
+ * binary.
  *
- * Вызывается ПОСЛЕ loadTransformers и ДО создания модели. Перехватчики
- * складываются: каждая модель регистрирует свой набор файлов, и запрос
- * уходит дальше по цепочке, если текущий его не узнал.
+ * Called AFTER loadTransformers and BEFORE the model is created. The
+ * interceptors stack: every model registers its own set of files, and a
+ * request travels further down the chain when the current one does not
+ * recognise it.
  *
- * @param lib библиотека от loadTransformers
- * @param marker часть URL, по которой узнаётся модель ('Florence-2-base/')
- * @param files относительный путь -> реальный путь к файлу
- * @param aliases подстановка имён: разные сборки просят model.onnx либо
- *        model_quantized.onnx
+ * @param lib the library from loadTransformers
+ * @param marker the part of the URL that identifies the model
+ *        ('Florence-2-base/')
+ * @param files relative path -> real path to the file
+ * @param aliases name substitution: different builds ask for either
+ *        model.onnx or model_quantized.onnx
  */
 export function serveModelFiles(
   lib: Transformers,
@@ -134,8 +141,8 @@ export function serveModelFiles(
           return new Response(await file.arrayBuffer(), { status: 200 });
         }
       }
-      // Явный 404 вместо тишины: библиотека сообщит, какого файла не
-      // хватает, и причина будет видна сразу
+      // An explicit 404 instead of silence: the library will report
+      // which file is missing, and the cause is visible at once
       return new Response(null, { status: 404 });
     }
 
@@ -143,7 +150,7 @@ export function serveModelFiles(
   };
 }
 
-/** Сбрасывает кэш — нужно только тестам. */
+/** Resets the cache — needed only by the tests. */
 export function resetRuntime(): void {
   cached = null;
 }

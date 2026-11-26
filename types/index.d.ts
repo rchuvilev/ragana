@@ -1,21 +1,21 @@
-// Общие типы проекта. Подключаются через JSDoc:
+// The project's shared types. Pulled in through JSDoc:
 //   /** @type {import('../types/index.js').FileEntry} */
-// Отдельный .d.ts, а не аннотации по месту: одна и та же запись о файле
-// ходит через снимки, форматы и индексатор, и расхождение в её форме —
-// именно то, что должна ловить проверка типов.
+// A separate .d.ts rather than annotations in place: one and the same
+// file record travels through snapshots, formats and the indexer, and a
+// divergence in its shape is exactly what type checking must catch.
 
-/** Формат, определённый по содержимому/расширению. */
+/** The format, determined from the content/extension. */
 export type Format =
   | 'text' | 'pdf'
   | 'jpeg' | 'png' | 'gif' | 'bmp' | 'webp' | 'heic' | 'tiff'
   | 'audio' | 'video'
   | 'zip' | 'unknown';
 
-/** Группа обработки: как файл превращается в текст. */
+/** The processing group: how a file turns into text. */
 export type Kind =
   | 'text' | 'pdf' | 'image' | 'audio' | 'video' | 'archive' | 'unknown';
 
-/** Нужен ли OCR: да / нет / только если нет текстового слоя. */
+/** Whether OCR is needed: yes / no / only when there is no text layer. */
 export type OcrMode = boolean | 'fallback';
 
 export interface FormatInfo {
@@ -25,7 +25,7 @@ export interface FormatInfo {
   ocr: OcrMode;
 }
 
-/** Запись о файле в ФС-снимке. */
+/** A file's record in a filesystem snapshot. */
 export interface FileEntry {
   path: string;
   hash: string;
@@ -35,7 +35,7 @@ export interface FileEntry {
   parserVersion?: number;
 }
 
-/** То же без пути — как хранится внутри снимка. */
+/** The same without the path — as stored inside a snapshot. */
 export interface SnapshotFile {
   hash: string;
   size: number;
@@ -53,7 +53,7 @@ export interface Snapshot {
   files: Record<string, SnapshotFile>;
 }
 
-/** Снимок без тяжёлого files — для списка в интерфейсе. */
+/** A snapshot without the heavy files field — for a list in the interface. */
 export type SnapshotMeta = Omit<Snapshot, 'files'>;
 
 export interface Rename {
@@ -62,7 +62,7 @@ export interface Rename {
   hash: string;
 }
 
-/** Результат сравнения двух снимков. */
+/** The result of comparing two snapshots. */
 export interface SnapshotDiff {
   added: string[];
   changed: string[];
@@ -71,32 +71,32 @@ export interface SnapshotDiff {
   same: string[];
 }
 
-/** Фрагмент документа с координатами для цитаты. */
+/** A document chunk with the coordinates for a citation. */
 export interface Chunk {
   id: string;
   path: string;
   text: string;
-  /** Смещение в символах от начала извлечённого текста. */
+  /** Offset in characters from the start of the extracted text. */
   start: number;
   end: number;
-  /** Страница для PDF/скана, если применимо. */
+  /** The page for a PDF/scan, when applicable. */
   page?: number;
-  /** Порядковый номер фрагмента внутри файла. */
+  /** The chunk's sequence number within the file. */
   ord: number;
 }
 
-/** Попадание векторного поиска. */
+/** A vector search hit. */
 export interface Hit {
   index: number;
   id: string;
   score: number;
 }
 
-/** Результат с присоединённым текстом и источником. */
+/** A result with its text and source attached. */
 export interface Citation {
   chunk: Chunk;
   score: number;
-  /** Чем найдено: вектор, ключевые слова или оба. */
+  /** How it was found: vector, keywords or both. */
   via: 'vector' | 'lexical' | 'hybrid';
 }
 

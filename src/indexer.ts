@@ -1,17 +1,17 @@
-// Индексация папки документов.
+// Indexing the documents folder.
 //
-// Порядок работ задан требованиями и важен:
-//   1. обход папки, подсчёт хэшей
-//   2. сверка с реестром knowledgebase.json -> что добавилось,
-//      изменилось, удалилось
-//   3. для не-текстовых файлов — расшифровка в <имя>.<ext>.md
-//      С КООРДИНАТАМИ (страница либо таймкод)
-//   4. чанкинг MD, векторизация, запись в базу
-//   5. обновление реестра
+// The order of work is set by the requirements and matters:
+//   1. walk the folder, compute hashes
+//   2. compare against the knowledgebase.json registry -> what was
+//      added, changed, removed
+//   3. for non-text files — transcribe into <name>.<ext>.md
+//      WITH COORDINATES (page or timecode)
+//   4. chunk the MD, embed, write into the database
+//   5. update the registry
 //
-// Удаление старых фрагментов идёт ДО вставки новых и внутри одной
-// транзакции: иначе в выдаче оказались бы обе версии изменённого
-// документа.
+// Deleting old chunks happens BEFORE inserting new ones and inside a
+// single transaction: otherwise both versions of a changed document
+// would show up in the results.
 
 import { join, dirname } from 'node:path';
 import { mkdir, writeFile, unlink } from 'node:fs/promises';
@@ -47,7 +47,7 @@ export interface IndexReport {
   same: number;
   chunksAdded: number;
   chunksRemoved: number;
-  /** Сколько файлов отсеяно правилами из knowledgebase.json. */
+  /** How many files were filtered out by the knowledgebase.json rules. */
   skipped: number;
   warnings: string[];
   summary: string;
@@ -55,11 +55,11 @@ export interface IndexReport {
 }
 
 /**
- * Оценка оставшегося времени по скользящему среднему.
+ * Estimating the time left by a running average.
  *
- * Среднее по ВСЕМ обработанным, а не по последнему файлу: размеры
- * документов разнятся на порядки, и оценка по последнему скакала бы
- * так, что ею нельзя было бы пользоваться.
+ * An average over ALL processed files rather than the last one:
+ * document sizes differ by orders of magnitude, and an estimate based
+ * on the last one would jump around so much as to be unusable.
  */
 class Eta {
   private started = Date.now();
@@ -94,49 +94,54 @@ export async function runIndex(
   const t0 = Date.now();
   const warnings: string[] = [];
   const store = new RagStore(layout.dbFile, embedder.dim);
-  // Словарь совместной встречаемости строится ИЗ КОРПУСА — он заменяет
-  // захардкоженные правила расширения, покрывавшие лишь 50% запросов.
+  // The co-occurrence vocabulary is built FROM THE CORPUS — it replaces
+  // the hard-coded expansion rules that covered only 50% of queries.
   const cooc = new Cooccurrence(layout.dbFile);
-  // Реестр объявлен СНАРУЖИ try, потому что сохраняется и в finally.
+  // The registry is declared OUTSIDE the try because it is also saved
+  // in finally.
   let kb: KnowledgeBase = { ...DEFAULT_KB, filesProcessed: {} };
-  // Тот же объект, что kb.filesProcessed: правки реестра уходят в kb,
-  // и сохранять достаточно kb.
+  // The same object as kb.filesProcessed: registry edits go into kb,
+  // and saving kb is enough.
   let registry: Registry = kb.filesProcessed;
-  // 🔴 Без этого флага падение ДО чтения реестра (обход папки, хэши)
-  // заставило бы finally записать пустой {} поверх настоящего реестра —
-  // то есть ошибка на одном файле стирала бы историю всей индексации.
+  // 🔴 Without this flag a crash BEFORE the registry is read (walking
+  // the folder, hashing) would make finally write an empty {} over the
+  // real registry — that is, an error in one file would erase the
+  // history of the whole indexing effort.
   let registryLoaded = false;
 
   try {
-    // Смена модели обесценивает все векторы: они из другого пространства.
-    // Молчаливое смешивание сломало бы ранжирование без единой ошибки.
+    // Changing the model invalidates every vector: they come from a
+    // different space. Mixing them silently would break ranking without
+    // a single error.
     const modelKey = `e5:${embedder.dim}`;
     const knownModel = store.getMeta('model');
     if (knownModel !== null && knownModel !== modelKey) {
       warnings.push(
-        `модель изменилась (${knownModel} -> ${modelKey}), индекс пересобран с нуля`,
+        `the model changed (${knownModel} -> ${modelKey}), the index was rebuilt from scratch`,
       );
       store.clear();
     }
     store.setMeta('model', modelKey);
 
-    // Правила читаются ДО обхода: отсеянные файлы не надо даже хэшировать.
+    // The rules are read BEFORE the walk: filtered-out files do not even
+    // need hashing.
     kb = await loadKnowledgeBase(layout.registryFile);
     registry = kb.filesProcessed;
     registryLoaded = true;
 
-    onProgress?.({ phase: 'scan', done: 0, total: 0, note: 'обход папки' });
+    onProgress?.({ phase: 'scan', done: 0, total: 0, note: 'walking the folder' });
     const scanned = await scanDocs(layout.docsDir);
     const { keep: files, skipped, problem } = applyExclusions(scanned, kb);
 
     if (problem) warnings.push(problem);
     if (skipped.length > 0) {
-      // Молчаливый пропуск читался бы как «проиндексировано всё»,
-      // поэтому отсев всегда виден — с примерами, но без простыни.
+      // A silent skip would read as "everything was indexed", so the
+      // filtering is always visible — with examples, but without a wall
+      // of text.
       const sample = skipped.slice(0, 3)
         .map((s) => `${s.rel} (${s.reason})`).join('; ');
       warnings.push(
-        `пропущено по правилам из knowledgebase.json: ${skipped.length} — ${sample}`
+        `skipped by the knowledgebase.json rules: ${skipped.length} — ${sample}`
         + (skipped.length > 3 ? ' …' : ''),
       );
     }
@@ -153,18 +158,19 @@ export async function runIndex(
     const diff = diffRegistry(current, registry);
 
     /**
-     * Сохранение реестра ПО ХОДУ РАБОТЫ.
+     * Saving the registry AS THE WORK GOES.
      *
-     * 🔴 РАНЬШЕ ОН ПИСАЛСЯ ТОЛЬКО В КОНЦЕ, и падение на 45% означало, что
-     * час работы пропал: чанки-то уже лежали в базе, но знания о том,
-     * какие файлы обработаны, не оставалось, и следующий запуск начинал
-     * с нуля. То же самое давало Ctrl+C — а индексация идёт десятками
-     * минут, то есть прерывают её регулярно.
+     * 🔴 IT USED TO BE WRITTEN ONLY AT THE END, so a crash at 45% meant
+     * an hour of work was gone: the chunks were already in the database,
+     * but no knowledge of which files had been processed remained, and
+     * the next run started from scratch. Ctrl+C did the same — and
+     * indexing runs for tens of minutes, so it gets interrupted often.
      *
-     * Не чаще раза в секунду: на архиве в 50 000 файлов реестр весит
-     * мегабайты, и запись после КАЖДОГО документа дала бы сотни гигабайт
-     * лишнего ввода-вывода ради той же секунды защищённой работы.
-     * Поэтому при убийстве процесса теряется не больше секунды.
+     * No more than once a second: on an archive of 50,000 files the
+     * registry weighs megabytes, and writing it after EVERY document
+     * would cost hundreds of gigabytes of extra I/O for the same one
+     * second of protected work. So killing the process loses at most a
+     * second.
      */
     let lastSaved = 0;
     const persist = async (force = false): Promise<void> => {
@@ -173,14 +179,15 @@ export async function runIndex(
       lastSaved = Date.now();
     };
 
-    // Удаление: сначала чанки из базы, затем расшифровка, затем ключ.
+    // Deletion: first the chunks from the database, then the transcript,
+    // then the key.
     let chunksRemoved = 0;
     for (const rel of diff.removed) {
       chunksRemoved += store.deleteFile(rel);
-      // Расшифровка осиротела — убираем, иначе папка засоряется
-      // файлами, которым нечего описывать.
+      // The transcript is orphaned — remove it, otherwise the folder
+      // fills with files that have nothing left to describe.
       const md = transcriptPath(join(layout.docsDir, rel));
-      try { await unlink(md); } catch { /* её могло и не быть */ }
+      try { await unlink(md); } catch { /* it may never have existed */ }
       delete registry[rel];
     }
 
@@ -194,15 +201,15 @@ export async function runIndex(
       const file = byRel.get(rel);
       if (!file) continue;
 
-      // 🔴 ОДИН БИТЫЙ ФАЙЛ НЕ ДОЛЖЕН РОНЯТЬ ЧАСОВУЮ ИНДЕКСАЦИЮ. Так
-      // и случилось на настоящем архиве: минифицированный styles.txt
-      // уронил эмбеддер, и всё, что успели обработать до него,
-      // пришлось бы считать заново.
+      // 🔴 A SINGLE BROKEN FILE MUST NOT KILL AN HOUR-LONG INDEXING RUN.
+      // That is exactly what happened on a real archive: a minified
+      // styles.txt crashed the embedder, and everything processed
+      // before it would have had to be computed again.
       //
-      // Сбойный файл НЕ попадает в реестр, то есть будет повторён на
-      // следующем запуске, а причина видна в предупреждениях. Битые
-      // координаты при этом по-прежнему не могут дать неверную цитату:
-      // файл просто не индексируется вовсе.
+      // A failing file does NOT enter the registry, so it will be
+      // retried on the next run, and the reason is visible in the
+      // warnings. Broken coordinates still cannot produce a wrong
+      // citation: the file simply is not indexed at all.
       try {
         const report = (phase: Progress['phase'], note?: string) =>
           onProgress?.({
@@ -212,12 +219,12 @@ export async function runIndex(
               ? { etaSec: eta.estimate(toIndex.length)! } : {}),
           });
 
-        report('extract', 'расшифровка');
+        report('extract', 'transcribing');
 
-        // 1. Текст: либо сам файл, либо его MD-расшифровка
+        // 1. The text: either the file itself or its MD transcript
         let sourceText: string;
         let mdPath: string | null = null;
-        let method = 'как есть';
+        let method = 'as is';
         let units = 1;
 
         if (needsTranscript(rel)) {
@@ -227,8 +234,9 @@ export async function runIndex(
           });
           for (const w of res.warnings) warnings.push(`${rel}: ${w}`);
           if (res.markdown.trim().length === 0) {
-            // Нечего индексировать — но файл ЗАПОМИНАЕТСЯ в реестре, иначе
-            // каждый запуск заново пытался бы его расшифровать.
+            // Nothing to index — but the file IS REMEMBERED in the
+            // registry, otherwise every run would try to transcribe it
+            // again.
             registry[rel] = current.get(rel)!;
             await persist();
             eta.tick();
@@ -244,41 +252,44 @@ export async function runIndex(
           sourceText = await Bun.file(file.abs).text();
         }
 
-        // 2. Чанкинг с привязкой координат.
+        // 2. Chunking with coordinates attached.
         //
-        // 🔴 Индексируется ТЕЛО расшифровки, а не весь MD. Первая версия
-        // брала файл целиком, и в выдачу попадали фрагменты вида
-        // «<!-- расшифровка ragana --> # скан.png - источник: /путь/...»,
-        // то есть служебная шапка конкурировала с реальным содержимым.
-        // Якоря при этом считаются по ПОЛНОМУ тексту, иначе координаты
-        // съедут на длину шапки.
-        report('chunk', 'разбиение');
+        // 🔴 The BODY of the transcript is indexed, not the whole MD.
+        // The first version took the file as a whole, and chunks like
+        // "<!-- ragana transcript --> # scan.png - source: /path/..."
+        // ended up in the results, i.e. the service header competed
+        // with the real content. The anchors are still counted over the
+        // FULL text, otherwise the coordinates would shift by the
+        // header's length.
+        report('chunk', 'splitting');
         const anchors = parseAnchors(sourceText);
         const bodyFrom = anchors.length > 0 ? anchors[0]!.offset : 0;
         const rawChunks = chunkText(sourceText.slice(bodyFrom), {
           path: rel, target: chunkTarget, overlap: chunkOverlap,
         }).map((c: any) => ({
           ...c,
-          // возвращаем смещения в систему координат полного файла
+          // bring the offsets back into the full file's coordinates
           start: c.start + bodyFrom,
           end: c.end + bodyFrom,
         }));
 
         const bad = verifyOffsets(sourceText, rawChunks);
         if (bad.length > 0) {
-          // Битые координаты обязаны падать сразу: иначе всплывут неверной
-          // цитатой через месяц, и причину будет не найти.
-          throw new Error(`битые координаты в ${rel}: ${bad[0]}`);
+          // Broken coordinates have to fail immediately: otherwise they
+          // surface as a wrong citation a month later, and the cause
+          // will be impossible to find.
+          throw new Error(`broken coordinates in ${rel}: ${bad[0]}`);
         }
 
-        // 🔴 Заголовки-якоря ВЫРЕЗАЮТСЯ из текста фрагмента: чанкер видит
-        // их как обычные строки, и в выдачу утекали обрывки вида «1]»
-        // (заголовок разрезало границей чанка). Координата при этом уже
-        // извлечена в anchors, так что информация не теряется — она
-        // переезжает из текста в поля page/label.
+        // 🔴 Anchor headings are CUT OUT of the chunk text: the chunker
+        // sees them as ordinary lines, and fragments like "1]" leaked
+        // into the results (a heading cut by a chunk boundary). The
+        // coordinate has already been extracted into anchors by then,
+        // so no information is lost — it moves out of the text and into
+        // the page/label fields.
         const stripAnchors = (t: string): string =>
           t.replace(/^#{1,6} \[[^\]]*\]\s*$/gm, '')
-           .replace(/^\s*\d+\]\s*$/gm, '')   // хвост разрезанного заголовка
+           .replace(/^\s*\d+\]\s*$/gm, '')   // tail of a cut heading
            .replace(/\n{3,}/g, '\n\n')
            .trim();
 
@@ -294,12 +305,13 @@ export async function runIndex(
           };
         });
 
-        // Фрагменты, от которых после вырезания якорей ничего не осталось,
-        // выбрасываются: пустая цитата хуже отсутствия цитаты.
+        // Chunks with nothing left after the anchors were cut out are
+        // dropped: an empty citation is worse than no citation.
         const kept = chunks.filter((c) => c.text.length >= 20);
 
-        // 3. Векторизация пачками по 24 — размер выбран замером
-        // (1 текст 227 мс, 12 -> 130, 24 -> 139, 48 -> 128 мс/текст)
+        // 3. Embedding in batches of 24 — the size was chosen by
+        // measurement (1 text 227 ms, 12 -> 130, 24 -> 139, 48 -> 128
+        // ms per text)
         const BATCH = 24;
         const vectors: Float32Array[] = [];
         for (let b = 0; b < kept.length; b += BATCH) {
@@ -309,7 +321,7 @@ export async function runIndex(
           vectors.push(...vecs);
         }
 
-        report('store', 'запись');
+        report('store', 'writing');
         store.putChunks(rel, kept, vectors);
         for (const c of kept) cooc.add(c.text);
         store.putFile({
@@ -319,8 +331,9 @@ export async function runIndex(
         });
 
         registry[rel] = current.get(rel)!;
-        // Файл обработан и его чанки уже в базе — закрепляем это в
-        // реестре сразу, а не через час, в конце обхода.
+        // The file is processed and its chunks are already in the
+        // database — record that in the registry right away, not an
+        // hour later at the end of the walk.
         await persist();
         chunksAdded += kept.length;
         eta.tick();
@@ -330,8 +343,8 @@ export async function runIndex(
       }
     }
 
-    // Актуализируем хэши неизменившихся: реестр мог отстать, если
-    // прошлый запуск прервали на середине.
+    // Refresh the hashes of unchanged files: the registry could have
+    // fallen behind if the previous run was interrupted halfway.
     for (const rel of diff.same) registry[rel] = current.get(rel)!;
 
     cooc.flush();
@@ -349,9 +362,10 @@ export async function runIndex(
       tookMs: Date.now() - t0,
     };
   } finally {
-    // Реестр закрепляется ДАЖЕ ПРИ ПАДЕНИИ: чанки обработанных файлов уже
-    // в базе, и терять знание о них из-за ошибки на одном документе
-    // означало бы считать всё заново.
+    // The registry is committed EVEN ON A CRASH: the chunks of the
+    // processed files are already in the database, and losing the
+    // knowledge of them because of an error in one document would mean
+    // computing everything again.
     if (registryLoaded) {
       await saveKnowledgeBase(layout.registryFile, kb).catch(() => {});
     }

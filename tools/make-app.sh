@@ -1,13 +1,14 @@
 #!/bin/sh
-# Собирает macOS-бандл .app вокруг исполняемого файла.
+# Builds a macOS .app bundle around the executable.
 #
-# У Mach-O НЕТ секции ресурсов, поэтому вшить иконку в сам бинарь нельзя
-# ни на какой системе. Иконку несёт бандл: Finder показывает .app как
-# одну программу, хотя внутри обычный исполняемый файл.
+# Mach-O has NO resource section, so an icon cannot be embedded into the
+# binary itself on any system. The bundle carries the icon: Finder shows
+# the .app as one program even though an ordinary executable sits
+# inside.
 set -e
 
-BIN="${1:?укажите путь к бинарю}"
-APP="${2:?укажите путь к .app}"
+BIN="${1:?give the path to the binary}"
+APP="${2:?give the path to the .app}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(grep -o '"version": *"[^"]*"' "$ROOT/package.json" | head -1 | cut -d'"' -f4)"
 
@@ -20,13 +21,13 @@ chmod +x "$APP/Contents/MacOS/ragana"
 if [ -f "$ROOT/assets/ragana.icns" ]; then
   cp "$ROOT/assets/ragana.icns" "$APP/Contents/Resources/ragana.icns"
 else
-  echo "предупреждение: нет assets/ragana.icns — иконки не будет"
+  echo "warning: no assets/ragana.icns — there will be no icon"
 fi
 
-# CFBundleIconFile указывается БЕЗ расширения — с ним Finder иконку не
-# подхватит. LSUIElement=false обязателен: это TUI, ему нужно окно
-# терминала, иначе программа запустится невидимо и будет выглядеть как
-# «ничего не произошло».
+# CFBundleIconFile is given WITHOUT the extension — with it Finder will
+# not pick the icon up. LSUIElement=false is mandatory: this is a TUI
+# and it needs a terminal window, otherwise the program starts
+# invisibly and looks like "nothing happened".
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
@@ -48,4 +49,4 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "  $APP собран"
+echo "  $APP built"

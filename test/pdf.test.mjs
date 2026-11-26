@@ -10,24 +10,24 @@ async function loadReal() {
   try {
     return new Uint8Array(await readFile(REAL_PDF));
   } catch {
-    return null; // файла нет — тесты на реальном PDF пропускаются
+    return null; // there is no file — the tests on a real PDF are skipped
   }
 }
 
-test('не-PDF и мусор не роняют парсер', () => {
+test('a non-PDF and junk do not crash the parser', () => {
   assert.equal(extractPdfText(new Uint8Array(0)), '');
   assert.equal(extractPdfText(new TextEncoder().encode('это просто текст')), '');
   assert.equal(extractPdfText(new Uint8Array([1, 2, 3, 0, 255])), '');
 });
 
-test('looksEmpty отличает пустой результат от содержательного', () => {
+test('looksEmpty tells an empty result from a meaningful one', () => {
   assert.equal(looksEmpty(''), true);
   assert.equal(looksEmpty('   \n  '), true);
-  assert.equal(looksEmpty('коротко'), true, 'скан обычно даёт обрывки');
+  assert.equal(looksEmpty('коротко'), true, 'a scan usually yields scraps');
   assert.equal(looksEmpty('а'.repeat(100)), false);
 });
 
-test('🟢 РЕАЛЬНЫЙ PDF: текст извлекается, а не ноль', async () => {
+test('🟢 A REAL PDF: text is extracted instead of zero', async () => {
   const bytes = await loadReal();
   if (!bytes) return;
   const text = extractPdfText(bytes);
@@ -38,7 +38,7 @@ test('🟢 РЕАЛЬНЫЙ PDF: текст извлекается, а не но
   assert.equal(looksEmpty(text), false);
 });
 
-test('🔴 РЕАЛЬНЫЙ PDF: не-ASCII символы НЕ потеряны (ToUnicode)', async () => {
+test('🔴 A REAL PDF: non-ASCII characters are NOT lost (ToUnicode)', async () => {
   const bytes = await loadReal();
   if (!bytes) return;
   const text = extractPdfText(bytes);
@@ -49,7 +49,7 @@ test('🔴 РЕАЛЬНЫЙ PDF: не-ASCII символы НЕ потеряны
   assert.ok(text.includes('→') || text.includes('·'), 'типографика потеряна');
 });
 
-test('РЕАЛЬНЫЙ PDF: содержимое осмысленно', async () => {
+test('A REAL PDF: the content makes sense', async () => {
   const bytes = await loadReal();
   if (!bytes) return;
   const text = extractPdfText(bytes);
@@ -58,7 +58,7 @@ test('РЕАЛЬНЫЙ PDF: содержимое осмысленно', async ()
   }
 });
 
-test('РЕАЛЬНЫЙ PDF: результат пригоден для чанкинга', async () => {
+test('A REAL PDF: the result is fit for chunking', async () => {
   const bytes = await loadReal();
   if (!bytes) return;
   const text = extractPdfText(bytes);

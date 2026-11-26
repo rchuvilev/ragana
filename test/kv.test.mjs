@@ -13,9 +13,9 @@ const bytes = (s) => new TextEncoder().encode(s);
 const str = (b) => new TextDecoder().decode(b ?? new Uint8Array());
 
 /**
- * Один и тот же набор проверок прогоняется по ОБЕИМ реализациям.
- * Иначе расхождение контракта обнаружилось бы только в браузере, где
- * отлаживать дороже всего.
+ * The same set of checks runs against BOTH implementations.
+ * Otherwise a divergence in the contract would only be discovered in
+ * the browser, where debugging costs the most.
  */
 /** @type {Array<[string, () => Promise<import('../core/kv.mjs').KvStore>]>} */
 const makers = [
@@ -24,7 +24,7 @@ const makers = [
 ];
 
 for (const [name, make] of makers) {
-  test(`[${name}] запись и чтение`, async () => {
+  test(`[${name}] write and read`, async () => {
     const kv = await make();
     assert.equal(await kv.get('нет'), null);
     await kv.set('a', bytes('значение'));
@@ -32,7 +32,7 @@ for (const [name, make] of makers) {
     await kv.close?.();
   });
 
-  test(`[${name}] перезапись`, async () => {
+  test(`[${name}] overwrite`, async () => {
     const kv = await make();
     await kv.set('a', bytes('первое'));
     await kv.set('a', bytes('второе'));
@@ -40,17 +40,17 @@ for (const [name, make] of makers) {
     await kv.close?.();
   });
 
-  test(`[${name}] удаление`, async () => {
+  test(`[${name}] delete`, async () => {
     const kv = await make();
     await kv.set('a', bytes('x'));
     await kv.delete('a');
     assert.equal(await kv.get('a'), null);
-    // Удаление несуществующего не должно падать
+    // Deleting something that does not exist must not crash
     await kv.delete('нет-такого');
     await kv.close?.();
   });
 
-  test(`[${name}] обход по префиксу`, async () => {
+  test(`[${name}] scanning by prefix`, async () => {
     const kv = await make();
     await kv.set('cooc:a', bytes('1'));
     await kv.set('cooc:b', bytes('2'));
@@ -65,9 +65,9 @@ for (const [name, make] of makers) {
     await kv.close?.();
   });
 
-  test(`[${name}] 🔴 префикс НЕ захватывает чужие ключи`, async () => {
-    // Без этого контроля реализация, возвращающая всё подряд, выглядела
-    // бы работающей: обход нашёл бы нужное и ещё лишнее.
+  test(`[${name}] 🔴 a prefix does NOT capture foreign keys`, async () => {
+    // Without this control an implementation returning everything would
+    // look like it works: the scan would find what is needed plus extra.
     const kv = await make();
     await kv.set('ab', bytes('1'));
     await kv.set('abc', bytes('2'));
@@ -81,7 +81,7 @@ for (const [name, make] of makers) {
     await kv.close?.();
   });
 
-  test(`[${name}] подсчёт`, async () => {
+  test(`[${name}] counting`, async () => {
     const kv = await make();
     await kv.set('p:1', bytes('a'));
     await kv.set('p:2', bytes('b'));
@@ -92,17 +92,17 @@ for (const [name, make] of makers) {
     await kv.close?.();
   });
 
-  test(`[${name}] очистка по префиксу щадит остальное`, async () => {
+  test(`[${name}] clearing by prefix spares the rest`, async () => {
     const kv = await make();
     await kv.set('p:1', bytes('a'));
     await kv.set('q:1', bytes('b'));
     await kv.clear('p:');
     assert.equal(await kv.get('p:1'), null);
-    assert.equal(str(await kv.get('q:1')), 'b', 'чужой ключ уцелел');
+    assert.equal(str(await kv.get('q:1')), 'b', 'the foreign key survived');
     await kv.close?.();
   });
 
-  test(`[${name}] полная очистка`, async () => {
+  test(`[${name}] a full clear`, async () => {
     const kv = await make();
     await kv.set('a', bytes('1'));
     await kv.set('b', bytes('2'));
@@ -111,21 +111,21 @@ for (const [name, make] of makers) {
     await kv.close?.();
   });
 
-  test(`[${name}] 🟢 вектор переживает круг упаковки`, async () => {
+  test(`[${name}] 🟢 a vector survives the packing round trip`, async () => {
     const kv = await make();
     const vec = Float32Array.from([0.1, -0.5, 0.75, 1]);
     await kv.set('v', packVector(vec));
     const stored = await kv.get('v');
-    assert.ok(stored, 'вектор сохранён');
+    assert.ok(stored, 'the vector was stored');
     const back = unpackVector(stored);
     assert.equal(back.length, 4);
     for (let i = 0; i < 4; i++) {
-      assert.ok(Math.abs((back[i] ?? 0) - (vec[i] ?? 0)) < 1e-6, `элемент ${i}`);
+      assert.ok(Math.abs((back[i] ?? 0) - (vec[i] ?? 0)) < 1e-6, `element ${i}`);
     }
     await kv.close?.();
   });
 
-  test(`[${name}] JSON переживает круг упаковки`, async () => {
+  test(`[${name}] JSON survives the packing round trip`, async () => {
     const kv = await make();
     const obj = { путь: 'файл.pdf', страница: 3, вложенное: [1, 2] };
     await kv.set('j', packJson(obj));
@@ -135,7 +135,7 @@ for (const [name, make] of makers) {
     await kv.close?.();
   });
 
-  test(`[${name}] пустой обход не падает`, async () => {
+  test(`[${name}] an empty scan does not crash`, async () => {
     const kv = await make();
     /** @type {unknown[]} */
     const found = [];
@@ -145,11 +145,11 @@ for (const [name, make] of makers) {
   });
 }
 
-test('🔴 unpackVector КОПИРУЕТ, а не ссылается на буфер', () => {
-  // Хранилище может переиспользовать буфер; вид на него молча испортил
-  // бы вектор при следующей операции.
+test('🔴 unpackVector COPIES instead of referencing the buffer', () => {
+  // The storage may reuse its buffer; a view onto it would silently
+  // corrupt the vector on the next operation.
   const src = packVector(Float32Array.from([1, 2, 3, 4]));
   const vec = unpackVector(src);
   src.fill(0);
-  assert.equal(vec[0], 1, 'вектор не должен зависеть от исходного буфера');
+  assert.equal(vec[0], 1, 'the vector must not depend on the original buffer');
 });

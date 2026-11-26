@@ -6,8 +6,9 @@
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
 
-    <!-- Интернет нужен ТОЛЬКО для первой загрузки модели (113 МБ).
-         После неё приложение работает офлайн: документы никуда не уходят. -->
+    <!-- The internet is needed ONLY for the first download of the model
+         (113 MB). After that the app works offline: the documents never
+         go anywhere. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application

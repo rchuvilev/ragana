@@ -1,39 +1,41 @@
-// Словарь совместной встречаемости терминов, построенный ИЗ КОРПУСА.
+// A co-occurrence vocabulary of terms, built FROM THE CORPUS.
 //
-// ЗАЧЕМ. Захардкоженные правила расширения покрывают 50% запросов
-// (замерено на 14 вопросах), и провалы системные: словарь собран под
-// страховку и кадры, поэтому «гарантия», «ипотека», «акт приёмки» в него
-// не попадут никогда. Ручным перечислением эту дыру не закрыть — доменов
-// бесконечно много.
+// WHY. Hard-coded expansion rules cover 50% of queries (measured on 14
+// questions), and the failures are systematic: the vocabulary was put
+// together for insurance and HR, so "warranty", "mortgage" or
+// "acceptance certificate" will never be in it. Enumerating by hand
+// cannot close that hole — there are endlessly many domains.
 //
-// РЕШЕНИЕ. При индексации считаем, какие термины стоят РЯДОМ в документах
-// пользователя. Тогда «ипотека» сама подтянет «ставка», «срок»,
-// «погашение» — без единого правила и для любой темы.
+// THE SOLUTION. While indexing we count which terms stand NEXT TO each
+// other in the user's documents. Then "mortgage" pulls in "rate",
+// "term" and "repayment" by itself — with no rules at all, for any
+// topic.
 //
-// Цена: ноль мегабайт (таблица в той же SQLite) и единицы миллисекунд на
-// запрос. Для сравнения: модель-переформулировщик стоила бы +300 МБ и
-// секунды на генерацию.
+// The price: zero megabytes (a table in the same SQLite) and single
+// milliseconds per query. For comparison, a query-rewriting model would
+// cost +300 MB and seconds of generation.
 //
-// 🔴 ЗАМЕР НА МАЛОМ КОРПУСЕ ОПРОВЕРГ ОЖИДАНИЕ (11 вопросов, 21 фрагмент,
-// 287 терминов):
-//   без расширения              R@1 7/11  MRR 0.82
-//   правила (эвристика)         R@1 9/11  MRR 0.89
-//   правила + словарь корпуса   R@1 8/11  MRR 0.85  <- ХУЖЕ
-// Причина: на таком объёме статистика не отличает термин от служебного
-// слова. Словарь добавлял «составляет», «предоставляется», «ежегодный» —
-// они правда стоят рядом, но не сужают поиск, а размывают запрос.
-// Фильтр по специфичности (1 - freq/total) не помог: при 287 терминах
-// ВСЕ выглядят редкими.
+// 🔴 MEASUREMENT ON A SMALL CORPUS REFUTED THE EXPECTATION (11
+// questions, 21 chunks, 287 terms):
+//   no expansion                 R@1 7/11  MRR 0.82
+//   rules (heuristic)            R@1 9/11  MRR 0.89
+//   rules + corpus vocabulary    R@1 8/11  MRR 0.85  <- WORSE
+// The reason: at that volume the statistics cannot tell a term from a
+// function word. The vocabulary kept adding "amounts to", "is
+// provided", "annual" — they really do stand nearby, but instead of
+// narrowing the search they blur the query. A specificity filter
+// (1 - freq/total) did not help: with 287 terms they ALL look rare.
 //
-// ПОЭТОМУ словарь выключен по умолчанию и включается флагом --cooc.
-// На корпусе в тысячи документов картина должна смениться: там служебные
-// слова действительно станут частыми и отсекутся. Это гипотеза, и
-// проверять её надо на настоящем архиве, а не на демо-наборе.
+// THEREFORE the vocabulary is off by default and is enabled with the
+// --cooc flag. On a corpus of thousands of documents the picture should
+// change: there function words really do become frequent and get cut
+// off. That is a hypothesis, and it has to be checked on a real
+// archive, not on a demo set.
 
 import { Database } from 'bun:sqlite';
 import { analyze } from '../core/lexical.mjs';
 
-/** Термины, которые не несут смысла и только зашумляют связи. */
+/** Terms that carry no meaning and only add noise to the links. */
 const STOP = new Set([
   'и', 'в', 'на', 'с', 'по', 'не', 'а', 'о', 'от', 'за', 'из', 'к', 'до',
   'для', 'при', 'или', 'что', 'как', 'то', 'же', 'бы', 'ли', 'все', 'это',
@@ -43,7 +45,7 @@ const STOP = new Set([
 
 export interface Related {
   term: string;
-  /** Насколько сильно связан с исходным: 0..1. */
+  /** How strongly it is linked to the original one: 0..1. */
   score: number;
 }
 
@@ -65,11 +67,11 @@ export class Cooccurrence {
         count INTEGER NOT NULL
       );
     `);
-    // Индекс для выборки соседей по убыванию связи
+    // An index for fetching neighbours in order of decreasing linkage
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_cooc_a ON cooc(a, count DESC)');
   }
 
-  /** Полная пересборка: вызывается, когда корпус изменился. */
+  /** A full rebuild: called when the corpus has changed. */
   clear(): void {
     const tx = this.db.transaction(() => {
       this.db.run('DELETE FROM cooc');
@@ -79,14 +81,15 @@ export class Cooccurrence {
   }
 
   /**
-   * Учитывает один фрагмент.
+   * Accounts for one chunk.
    *
-   * Окно — весь фрагмент, а не N соседних слов: фрагменты и так режутся
-   * по предложениям, то есть представляют связную мысль. Более узкое
-   * окно потребовало бы подбора размера, а выигрыш неочевиден.
+   * The window is the whole chunk rather than N neighbouring words:
+   * chunks are already cut along sentences, i.e. they represent one
+   * coherent thought. A narrower window would require tuning its size,
+   * and the gain is not obvious.
    *
-   * Пары хранятся в ОБЕ стороны: запрос «какие термины рядом с X» должен
-   * работать независимо от того, кто в паре первый.
+   * Pairs are stored BOTH WAYS: the query "which terms stand next to X"
+   * has to work regardless of which one comes first in the pair.
    */
   private pending = new Map<string, number>();
   private pendingFreq = new Map<string, number>();
@@ -107,12 +110,13 @@ export class Cooccurrence {
       }
     }
 
-    // Сброс пачками: по одному INSERT на пару дал бы десятки тысяч
-    // операций на документ, что на телефонной флеш-памяти — секунды.
+    // Flushing in batches: one INSERT per pair would mean tens of
+    // thousands of operations per document, which on phone flash
+    // storage costs seconds.
     if (this.pending.size > 20_000) this.flush();
   }
 
-  /** Записывает накопленное в базу. */
+  /** Writes what has accumulated into the database. */
   flush(): void {
     if (this.pending.size === 0 && this.pendingFreq.size === 0) return;
 
@@ -139,11 +143,11 @@ export class Cooccurrence {
   }
 
   /**
-   * Термины, часто встречающиеся рядом с данным.
+   * Terms that frequently occur next to the given one.
    *
-   * Оценка — доля совместных появлений: count(a,b) / count(a). Это не
-   * PMI: PMI переоценивает редкие пары, а нам важны именно устойчивые
-   * сочетания, которые стоит добавить к запросу.
+   * The score is the share of joint appearances: count(a,b) / count(a).
+   * This is not PMI: PMI overvalues rare pairs, while what matters to
+   * us are the stable combinations worth adding to the query.
    */
   related(term: string, limit = 4, minScore = 0.45): Related[] {
     const stemmed = analyze(term)[0];
@@ -152,14 +156,15 @@ export class Cooccurrence {
     const own = this.db.query<{ count: number }, [string]>(
       'SELECT count FROM term_freq WHERE term = ?',
     ).get(stemmed)?.count ?? 0;
-    // Термин, встреченный один-два раза, статистики не даёт — его
-    // «связи» будут случайными.
+    // A term seen once or twice gives no statistics — its "links"
+    // would be accidental.
     if (own < 3) return [];
 
-    // 🔴 Общее число фрагментов нужно, чтобы отсеять СЛУЖЕБНЫЕ слова.
-    // Замер показал: словарь добавлял «составляет», «предоставляется»,
-    // «ежегодный» — они действительно стоят рядом, но не сужают поиск,
-    // а размывают запрос, и MRR падал с 0.89 до 0.85.
+    // 🔴 The total number of chunks is needed to filter out FUNCTION
+    // words. Measurement showed the vocabulary adding "amounts to",
+    // "is provided", "annual" — they really do stand nearby, but
+    // instead of narrowing the search they blur the query, and MRR
+    // dropped from 0.89 to 0.85.
     const totalDocs = this.db.query<{ n: number }, []>(
       'SELECT COUNT(DISTINCT term) AS n FROM term_freq',
     ).get()?.n ?? 1;
@@ -168,7 +173,7 @@ export class Cooccurrence {
       'SELECT b, count FROM cooc WHERE a = ? ORDER BY count DESC LIMIT ?',
     ).all(stemmed, limit * 3);
 
-    // Частота каждого кандидата: слишком частый термин — служебный.
+    // The frequency of each candidate: a too frequent term is a function word.
     const freqOf = this.db.prepare<{ count: number }, [string]>(
       'SELECT count FROM term_freq WHERE term = ?',
     );
@@ -176,9 +181,10 @@ export class Cooccurrence {
     return rows
       .map((r) => {
         const theirFreq = freqOf.get(r.b)?.count ?? 1;
-        // Оценка — не просто доля совместных появлений, а она же,
-        // поделённая на распространённость кандидата: термин, который
-        // встречается почти везде, связан со ВСЕМ и потому бесполезен.
+        // The score is not just the share of joint appearances but
+        // that share divided by how widespread the candidate is: a term
+        // that appears almost everywhere is linked to EVERYTHING and is
+        // therefore useless.
         const together = r.count / own;
         const specificity = 1 - theirFreq / totalDocs;
         return { term: r.b, score: together * specificity, raw: together };
@@ -190,10 +196,10 @@ export class Cooccurrence {
   }
 
   /**
-   * Расширяет запрос терминами из корпуса.
+   * Expands a query with terms from the corpus.
    *
-   * Возвращает ТОЛЬКО добавленные термины — вызывающий решает, как их
-   * применить. Уже присутствующие в запросе не дублируются.
+   * Returns ONLY the added terms — the caller decides how to apply
+   * them. Terms already present in the query are not duplicated.
    */
   expand(query: string, perTerm = 2, total = 6): string[] {
     const queryTerms = analyze(query).filter((t) => t.length >= 4 && !STOP.has(t));

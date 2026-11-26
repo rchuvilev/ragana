@@ -1,12 +1,13 @@
-// Замер качества поиска на размеченном наборе.
+// Measuring search quality on a labelled set.
 //
-// Это НЕ юнит-тест: он требует модели и реального индекса, идёт минуты.
-// Запуск: node test/eval.mjs --dir /tmp/docs
+// This is NOT a unit test: it needs the model and a real index and runs
+// for minutes. Run it with: node test/eval.mjs --dir /tmp/docs
 //
-// МЕТОДИКА (повторяет замер 2026-11-22, чтобы цифры были сопоставимы):
-// разметка по ПОДСТРОКЕ целевого чанка, а не по id. Причина: id содержат
-// порядковый номер и плывут при любом изменении параметров чанкинга, так
-// что разметка по id молча «протухает» и начинает мерить не то.
+// THE METHOD (repeats the 2026-11-22 measurement so the numbers stay
+// comparable): the labels point at a SUBSTRING of the target chunk and
+// not at an id. The reason: ids contain a sequence number and drift
+// with any change to the chunking parameters, so labels by id silently
+// go stale and start measuring the wrong thing.
 
 import { Engine } from '../core/engine.mjs';
 import { VectorStore } from '../core/vector.mjs';
@@ -103,28 +104,28 @@ const dirIndex = process.argv.indexOf('--dir');
 const dir = dirIndex >= 0 ? process.argv[dirIndex + 1] ?? '/tmp/docs' : '/tmp/docs';
 
 const { createEmbedder } = await import('../node/embedder.mjs');
-process.stdout.write('загрузка модели... ');
+process.stdout.write('loading the model... ');
 const t0 = Date.now();
 const embedder = await createEmbedder(
   join(process.cwd(), 'models/multilingual-e5-small'),
 );
-console.log(`${((Date.now() - t0) / 1000).toFixed(1)} с`);
+console.log(`${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
 const engine = await loadEngine(dir, embedder);
-console.log(`индекс: ${engine.fileCount} файлов, ${engine.chunkCount} чанков\n`);
+console.log(`the index: ${engine.fileCount} files, ${engine.chunkCount} chunks\n`);
 
 /** @type {Array<[string, {expand: boolean, mode: 'both'|'lexical'|'vector', weights?: number[]}]>} */
 const configs = [
-  ['BM25 сырой', { expand: false, mode: 'lexical' }],
-  ['E5 сырой', { expand: false, mode: 'vector' }],
-  ['E5 + расширение', { expand: true, mode: 'vector' }],
-  ['гибрид 1:1', { expand: false, mode: 'both' }],
-  ['гибрид 1:1 + расшир.', { expand: true, mode: 'both' }],
-  ['гибрид 1:3 + расшир.', { expand: true, mode: 'both', weights: [1, 3] }],
-  ['гибрид 1:5 + расшир.', { expand: true, mode: 'both', weights: [1, 5] }],
+  ['raw BM25', { expand: false, mode: 'lexical' }],
+  ['raw E5', { expand: false, mode: 'vector' }],
+  ['E5 + expansion', { expand: true, mode: 'vector' }],
+  ['hybrid 1:1', { expand: false, mode: 'both' }],
+  ['hybrid 1:1 + expand', { expand: true, mode: 'both' }],
+  ['hybrid 1:3 + expand', { expand: true, mode: 'both', weights: [1, 3] }],
+  ['hybrid 1:5 + expand', { expand: true, mode: 'both', weights: [1, 5] }],
 ];
 
-console.log('метод                  R@1    R@3    R@5    MRR');
+console.log('method                 R@1    R@3    R@5    MRR');
 console.log('---------------------- ------ ------ ------ -----');
 /** @type {Record<string, string[]>} */
 const allMisses = {};
@@ -138,8 +139,8 @@ for (const [name, cfg] of configs) {
   allMisses[name] = m.misses;
 }
 
-const lastMisses = allMisses['гибрид + расширение'] ?? [];
+const lastMisses = allMisses['hybrid + expansion'] ?? [];
 if (lastMisses.length) {
-  console.log('\nне найдено лучшим методом:');
+  console.log('\nnot found by the best method:');
   for (const q of lastMisses) console.log(`  — ${q}`);
 }

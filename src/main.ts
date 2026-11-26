@@ -1,17 +1,17 @@
 #!/usr/bin/env bun
-// ragana — точка входа. Только разбор аргументов и диспетчеризация.
+// ragana — the entry point. Argument parsing and dispatch, nothing else.
 //
-// Сами команды живут в src/commands.ts: раньше они были одним switch на
-// 191 строку внутри main(), где невозможно увидеть отдельную команду, не
-// прокручивая соседние.
+// The commands themselves live in src/commands.ts: they used to be one
+// 191-line switch inside main(), where you cannot see a single command
+// without scrolling past its neighbours.
 //
-// Флаги по требованиям:
-//   --index           переиндексация папки
-//   --search <промпт> RAG-поиск
-//   --open            открыть папку документов
+// Flags, per the requirements:
+//   --index           reindex the folder
+//   --search <prompt> RAG search
+//   --open            open the documents folder
 //   --gui             TUI
-// Если флагов несколько — действует ТОЛЬКО ПЕРВЫЙ.
-// Без флагов (или запуск кликом) = --gui.
+// When several flags are given, ONLY THE FIRST one acts.
+// No flags (or launched by a double click) = --gui.
 
 import { C } from './colors.ts';
 import { ensureWorkspace } from './workspace.ts';
@@ -22,27 +22,27 @@ import {
 import { ensureAssets } from './setup.ts';
 import type { Embedder } from './types.ts';
 
-/** Действия в порядке приоритета: первый встреченный флаг побеждает. */
+/** Actions in priority order: the first flag encountered wins. */
 const ACTIONS = [
   'index', 'search', 'add', 'open', 'gui', 'status', 'reset', 'mcp', 'help',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
 /**
- * Действиям из этого списка нужна модель, поэтому перед ними проверяется
- * подготовка окружения. --status и --open обходятся без неё, и тянуть
- * ради них 388 МБ было бы неуместно. --gui включён потому, что
- * подготовка в TUI пошла бы ВНУТРИ дочернего процесса, где её вывод
- * скрыт за строкой прогресса.
+ * Actions in this list need the model, so the environment is checked
+ * before them. --status and --open do without it, and pulling 388 MB
+ * for their sake would be out of place. --gui is included because in
+ * the TUI the preparation would run INSIDE a child process, where its
+ * output is hidden behind the progress line.
  */
 const NEEDS_ASSETS = new Set<Action>(['index', 'search', 'mcp', 'gui']);
 
-/** Флаги-переключатели: не принимают значение. */
+/** Switch flags: they take no value. */
 const BOOLEAN = new Set([
   'json', 'quiet', 'no-expand', 'help', 'version', 'media', 'force', 'cooc',
 ]);
 
-/** Флаги со значением. */
+/** Flags that take a value. */
 const VALUED = new Set([
   'k', 'mode', 'asr', 'lang', 'home', 'pool', 'ocr', 'min-score',
 ]);
@@ -50,22 +50,22 @@ const VALUED = new Set([
 export interface ParsedArgs {
   action: Action;
   /**
-   * Аргумент действия: промпт для --search (всё, что идёт после флага)
-   * либо путь для --add (ровно один следующий аргумент).
+   * The action's argument: the prompt for --search (everything after
+   * the flag) or the path for --add (exactly one next argument).
    */
   prompt: string;
   flags: Record<string, string | boolean>;
-  /** Флаги, которых мы не знаем — повод отказать, а не угадывать. */
+  /** Flags we do not know — a reason to refuse, not to guess. */
   unknown: string[];
 }
 
 /**
- * Разбор аргументов.
+ * Argument parsing.
  *
- * «Используется только первый флаг» понимается как первый флаг-ДЕЙСТВИЕ:
- * модификаторы (--json, --k) остаются в силе, иначе
- * `--search "..." --json` не смог бы отдать машиночитаемый вывод, а это
- * основной сценарий в пайплайне.
+ * "Only the first flag is used" means the first ACTION flag: modifiers
+ * (--json, --k) stay in force, otherwise `--search "..." --json` could
+ * not produce machine-readable output, and that is the main pipeline
+ * scenario.
  */
 export function parseArgs(argv: string[]): ParsedArgs {
   const flags: Record<string, string | boolean> = {};
@@ -83,21 +83,21 @@ export function parseArgs(argv: string[]): ParsedArgs {
     const key = a.slice(2);
 
     if ((ACTIONS as readonly string[]).includes(key)) {
-      // Первое действие фиксируется, последующие игнорируются
+      // The first action sticks, later ones are ignored
       if (action === null) {
         action = key as Action;
         if (key === 'search') {
-          // Промпт — всё до следующего флага: работает и
-          // --search "фраза", и --search слово другое
+          // The prompt is everything up to the next flag: both
+          // --search "phrase" and --search word another work
           const words: string[] = [];
           while (i + 1 < argv.length && !argv[i + 1]!.startsWith('--')) {
             words.push(argv[++i]!);
           }
           prompt = words.join(' ');
         } else if (key === 'add') {
-          // Путь берётся ОДНИМ аргументом, а не «всё до следующего
-          // флага», как у --search: иначе два пути подряд склеились бы в
-          // один несуществующий.
+          // The path is taken as ONE argument rather than "everything
+          // up to the next flag" like --search: otherwise two paths in
+          // a row would be glued into one that does not exist.
           if (i + 1 < argv.length && !argv[i + 1]!.startsWith('--')) {
             prompt = argv[++i]!;
           }
@@ -113,15 +113,15 @@ export function parseArgs(argv: string[]): ParsedArgs {
         ? argv[++i]!
         : true;
     } else {
-      // 🔴 Опечатка в флаге НЕ должна молча запускать другой режим.
-      // `--serch "вопрос"` уходил в gui и ждал ввода с клавиатуры, то
-      // есть выглядел как зависание — и подвесил сборку на позитивном
-      // контроле, а затем и всю песочницу.
+      // 🔴 A TYPO IN A FLAG MUST NOT silently start another mode.
+      // `--serch "question"` used to fall through to gui and wait for
+      // keyboard input, i.e. looked like a hang — and it hung the build
+      // during a positive control, and then the whole sandbox.
       unknown.push(`--${key}`);
     }
   }
 
-  // Промпт без флага: `ragana "вопрос"` удобнее, чем требовать --search
+  // A prompt with no flag: `ragana "question"` is nicer than demanding --search
   if (action === null && rest.length > 0) {
     action = 'search';
     prompt = rest.join(' ');
@@ -131,50 +131,50 @@ export function parseArgs(argv: string[]): ParsedArgs {
 }
 
 function helpText(): string {
-  return `${C.b('ragana')} — локальный RAG по вашим документам
+  return `${C.b('ragana')} — local RAG over your documents
 
-  ${C.c('ragana --index')}              проиндексировать изменения
-  ${C.c('ragana --search "вопрос"')}    найти с цитатами
-  ${C.c('ragana --add <путь>')}         добавить папку или файл ссылкой
-  ${C.c('ragana --open')}               открыть папку документов
-  ${C.c('ragana --gui')}                интерфейс в терминале
-  ${C.c('ragana --status')}             что в индексе
-  ${C.c('ragana --reset')}              сбросить индекс (документы цел��)
-  ${C.c('ragana --mcp')}                сервер MCP поверх stdio
+  ${C.c('ragana --index')}               index the changes
+  ${C.c('ragana --search "question"')}   find with citations
+  ${C.c('ragana --add <path>')}          add a folder or file by link
+  ${C.c('ragana --open')}                open the documents folder
+  ${C.c('ragana --gui')}                 terminal interface
+  ${C.c('ragana --status')}              what is in the index
+  ${C.c('ragana --reset')}               reset the index (documents untouched)
+  ${C.c('ragana --mcp')}                 MCP server over stdio
 
-${C.dim('Без флагов запускается --gui.')}
-${C.dim('Если флагов действия несколько — работает только первый.')}
+${C.dim('With no flags --gui starts.')}
+${C.dim('When several action flags are given, only the first one works.')}
 
-${C.b('Модификаторы')}
-  --json             машиночитаемый вывод (для пайплайна)
-  --k <N>            сколько цитат (по умолчанию 5)
-  --mode <режим>     hybrid | vector | lexical
-  --min-score <N>    порог сходства, по умолчанию 0.811
-                     ${C.dim('(ниже — считается, что не нашли)')}
-  --no-expand        не расширять запрос синонимами
-  --cooc             расширять словарём из корпуса
-                     ${C.dim('(на малых корпусах ухудшает — см. docs)')}
-  --media            расшифровывать аудио и видео ${C.dim('(долго!)')}
-  --asr <модель>     tiny | base | small
-  --lang <языки>     языки OCR, например rus+eng+deu
-  --ocr <движок>     tesseract | florence | auto
-  --home <путь>      другой каталог рабочего места
+${C.b('Modifiers')}
+  --json             machine-readable output (for pipelines)
+  --k <N>            how many citations (5 by default)
+  --mode <mode>      hybrid | vector | lexical
+  --min-score <N>    similarity threshold, 0.811 by default
+                     ${C.dim('(below it we consider nothing found)')}
+  --no-expand        do not expand the query with synonyms
+  --cooc             expand with a vocabulary built from the corpus
+                     ${C.dim('(hurts on small corpora — see docs)')}
+  --media            transcribe audio and video ${C.dim('(slow!)')}
+  --asr <model>      tiny | base | small
+  --lang <languages> OCR languages, e.g. rus+eng+deu
+  --ocr <engine>     tesseract | florence | auto
+  --home <path>      a different workspace directory
 
-${C.b('Коды возврата')}
-  0 успех · 2 неверный вызов · 3 индекс пуст · 4 ничего не найдено
+${C.b('Exit codes')}
+  0 success · 2 bad usage · 3 empty index · 4 nothing found
 
-${C.b('В пайплайне')}
-  ragana --search "условия возврата" --json \\
+${C.b('In a pipeline')}
+  ragana --search "return policy" --json \\
     | jq -r '.citations[].text' \\
-    | claude -p "Ответь по этим выдержкам"`;
+    | claude -p "Answer from these excerpts"`;
 }
 
 /**
- * Эмбеддер поверх кэша.
+ * Embedder on top of the cache.
  *
- * Загрузка модели стоит 6-7.7 с — это ~30 эмбеддингов, то есть для CLI
- * доминирующая статья расходов. Кэш (измерено: 136x на повторе) снимает
- * её для повторяющихся текстов.
+ * Loading the model costs 6-7.7 s — that is ~30 embeddings, i.e. the
+ * dominant expense for a CLI. The cache (measured: 136x on a repeat)
+ * removes it for repeated texts.
  */
 async function makeEmbedder(dbFile: string): Promise<Embedder> {
   const { createEmbedder } = await import('./embedder.ts');
@@ -188,8 +188,8 @@ async function main(): Promise<number> {
   const { action, prompt, flags, unknown } = parseArgs(process.argv.slice(2));
 
   if (unknown.length > 0) {
-    console.error(C.r(`неизвестные флаги: ${unknown.join(' ')}`));
-    console.error(C.dim('подсказка: ragana --help'));
+    console.error(C.r(`unknown flags: ${unknown.join(' ')}`));
+    console.error(C.dim('hint: ragana --help'));
     return EXIT.badUsage;
   }
 
@@ -198,18 +198,18 @@ async function main(): Promise<number> {
     return EXIT.ok;
   }
 
-  // Модели и vendor/ не лежат в репозитории, а вшиты статическим
-  // импортом, поэтому без них падает любая работающая с моделью команда
-  // — и падает сообщением про модуль, а не про окружение.
+  // The models and vendor/ are not in the repository but embedded by a
+  // static import, so without them every model-using command fails —
+  // and fails with a message about a module, not about the environment.
   if (NEEDS_ASSETS.has(action)) await ensureAssets();
 
   const base = typeof flags.home === 'string' ? flags.home : undefined;
   const { layout, created } = await ensureWorkspace(base);
 
   if (created) {
-    console.log(C.g('создано рабочее место:'));
+    console.log(C.g('workspace created:'));
     console.log(`  ${layout.root}`);
-    console.log(C.dim(`  документы кладите в ${layout.docsDir}`));
+    console.log(C.dim(`  put your documents in ${layout.docsDir}`));
   }
 
   const ctx: CommandContext = { layout, flags, makeEmbedder };
@@ -219,15 +219,15 @@ async function main(): Promise<number> {
     case 'status': return cmdStatus(ctx);
     case 'index': return cmdIndex(ctx);
     case 'search': return cmdSearch(ctx, prompt);
-    // prompt здесь — путь: у действия ровно один аргумент, и отдельное
-    // поле ради него завело бы второй способ передавать то же самое.
+    // prompt is the path here: the action takes exactly one argument,
+    // and a separate field for it would introduce a second way of
+    // passing the very same thing.
     case 'add': return cmdAdd(ctx, prompt);
     case 'reset': return cmdReset(ctx);
 
     case 'mcp': {
-      // Типизированный контракт вместо разбора текстового вывода: через
-      // него ragana подключается к Claude Code, Codex и любому другому
-      // клиенту MCP.
+      // A typed contract instead of parsing text output: this is how
+      // ragana plugs into Claude Code, Codex and any other MCP client.
       const { runMcp } = await import('./mcp.ts');
       return runMcp(makeEmbedder);
     }
@@ -247,7 +247,7 @@ if (import.meta.main) {
   main()
     .then((code) => { process.exit(code); })
     .catch((e: unknown) => {
-      console.error(C.r('ошибка: ') + ((e as Error)?.message ?? String(e)));
+      console.error(C.r('error: ') + ((e as Error)?.message ?? String(e)));
       process.exit(EXIT.error);
     });
 }

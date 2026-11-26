@@ -1,22 +1,24 @@
-// Линкинг цитат и валидатор ссылок.
+// Citation linking and the reference validator.
 //
-// ПРИНЦИП, определяющий всю конструкцию:
-//   экстрактивно (выбор / сортировка / группировка)  ≠
-//   абстрактивно (порождение нового текста)
-// Для страховки, медицины и права допустим только первый режим: текст
-// ответа ЦИТИРУЕТСЯ дословно, а модель (если она вообще есть) возвращает
-// JSON со ссылками на чанки — заголовки она придумывать может, текст нет.
-// Тогда галлюцинация в фактах структурно невозможна: нечего выдумывать.
+// THE PRINCIPLE that shapes the whole construction:
+//   extractive (selection / ordering / grouping)  !=
+//   abstractive (producing new text)
+// For insurance, medicine and law only the first mode is admissible:
+// the answer's text is QUOTED verbatim, while the model (if there is
+// one at all) returns JSON with references to chunks — it may invent
+// headings, but not text. Then a hallucination in the facts is
+// structurally impossible: there is nothing to invent.
 //
-// Валидатор проверяет, что каждая ссылка указывает на существующий чанк
-// и что интервал цитаты лежит в его границах. Невалидная структура ->
-// деградация к сырой выдаче, а не показ выдуманного.
+// The validator checks that every reference points at an existing chunk
+// and that the citation's interval lies within its bounds. An invalid
+// structure means degrading to the raw results, not showing something
+// made up.
 
 /** @typedef {import('../types/index.js').Chunk} Chunk */
 /** @typedef {import('../types/index.js').Citation} Citation */
 
 /**
- * Присоединяет тексты чанков к результатам поиска.
+ * Attaches chunk texts to the search results.
  *
  * @param {Array<{id: string, score: number, ranks?: number[]}>} ranked
  * @param {Map<string, Chunk>} byId
@@ -29,7 +31,7 @@ export function link(ranked, byId, { limit = 5 } = {}) {
   const out = [];
   for (const r of ranked) {
     const chunk = byId.get(r.id);
-    if (!chunk) continue; // чанк удалён — молча пропускаем, см. dropped()
+    if (!chunk) continue; // the chunk is gone — skipped silently, see dropped()
     /** @type {Citation['via']} */
     let via = 'vector';
     if (r.ranks) {
@@ -44,11 +46,11 @@ export function link(ranked, byId, { limit = 5 } = {}) {
 }
 
 /**
- * Ссылки, указывающие на несуществующие чанки.
+ * References that point at chunks which do not exist.
  *
- * Отдельной функцией, а не молчаливым пропуском внутри link(): такие
- * ссылки означают рассинхронизацию индекса с хранилищем, и это нужно
- * видеть, а не прятать.
+ * A separate function rather than a silent skip inside link(): such
+ * references mean the index has drifted from the storage, and that has
+ * to be seen, not hidden.
  *
  * @param {Array<{id: string}>} ranked
  * @param {Map<string, Chunk>} byId
@@ -59,11 +61,11 @@ export function dropped(ranked, byId) {
 }
 
 /**
- * Схлопывает соседние чанки одного файла в непрерывный фрагмент.
+ * Collapses neighbouring chunks of one file into a continuous fragment.
  *
- * Перекрытие при чанкинге означает, что два соседних попадания содержат
- * общий текст, и показывать его дважды — шум. Склейка идёт по
- * КООРДИНАТАМ, поэтому результат остаётся дословной вырезкой исходника.
+ * The overlap in chunking means two neighbouring hits share some text,
+ * and showing it twice is noise. The merge goes BY COORDINATES, so the
+ * result stays a verbatim slice of the source.
  *
  * @param {Citation[]} cites
  * @returns {Citation[]}
@@ -86,9 +88,10 @@ export function mergeAdjacent(cites) {
     for (const c of list) {
       const prev = merged.length > 0 ? merged[merged.length - 1] : undefined;
       if (prev && c.chunk.start <= prev.chunk.end) {
-        // пересекаются или встык — расширяем интервал.
-        // text обнуляется: после склейки он восстанавливается из исходника
-        // через rehydrate(), чтобы цитата осталась ДОСЛОВНОЙ вырезкой.
+        // they overlap or touch — widen the interval.
+        // text is cleared: after the merge it is restored from the
+        // source through rehydrate(), so the citation stays a VERBATIM
+        // slice.
         merged[merged.length - 1] = {
           chunk: {
             ...prev.chunk,
@@ -109,8 +112,8 @@ export function mergeAdjacent(cites) {
 }
 
 /**
- * Восстанавливает текст склеенных цитат из исходника.
- * Вызывается ПОСЛЕ mergeAdjacent, которая обнуляет text.
+ * Restores the text of merged citations from the source.
+ * Called AFTER mergeAdjacent, which clears text.
  *
  * @param {Citation[]} cites
  * @param {(path: string) => string | undefined} getSource
@@ -128,23 +131,23 @@ export function rehydrate(cites, getSource) {
 /**
  * @typedef {object} StructureRef
  * @property {string} chunkId
- * @property {number} [start] смещение ВНУТРИ текста чанка
+ * @property {number} [start] offset INSIDE the chunk's text
  * @property {number} [end]
  */
 
 /**
  * @typedef {object} StructureSection
- * @property {string} heading порождается моделью — это ДОПУСТИМО
- * @property {StructureRef[]} refs текст берётся отсюда дословно
+ * @property {string} heading produced by the model — this is ALLOWED
+ * @property {StructureRef[]} refs the text is taken from here verbatim
  */
 
 /**
- * Проверяет структуру ответа, пришедшую от модели.
+ * Validates the answer structure that came from the model.
  *
- * Возвращает список нарушений. Пустой список — структуру можно показывать;
- * непустой — деградация к сырой выдаче. Ни при каких условиях нельзя
- * показывать частично валидную структуру: отсутствие одной ссылки меняет
- * смысл остальных.
+ * Returns a list of violations. An empty list means the structure may
+ * be shown; a non-empty one means degrading to the raw results. Under
+ * no circumstances may a partially valid structure be shown: a missing
+ * reference changes the meaning of the rest.
  *
  * @param {unknown} data
  * @param {Map<string, Chunk>} byId
@@ -155,55 +158,55 @@ export function validateStructure(data, byId) {
   const errs = [];
 
   if (data === null || typeof data !== 'object') {
-    return ['структура не является объектом'];
+    return ['the structure is not an object'];
   }
   const sections = /** @type {{sections?: unknown}} */ (data).sections;
   if (!Array.isArray(sections)) {
-    return ['отсутствует массив sections'];
+    return ['the sections array is missing'];
   }
   if (sections.length === 0) {
-    return ['sections пуст'];
+    return ['sections is empty'];
   }
 
   sections.forEach((sec, si) => {
     if (sec === null || typeof sec !== 'object') {
-      errs.push(`sections[${si}]: не объект`);
+      errs.push(`sections[${si}]: not an object`);
       return;
     }
     const s = /** @type {{heading?: unknown, refs?: unknown}} */ (sec);
     if (typeof s.heading !== 'string' || s.heading.trim() === '') {
-      errs.push(`sections[${si}]: пустой heading`);
+      errs.push(`sections[${si}]: empty heading`);
     }
     if (!Array.isArray(s.refs) || s.refs.length === 0) {
-      errs.push(`sections[${si}]: нет ссылок refs`);
+      errs.push(`sections[${si}]: no refs`);
       return;
     }
     s.refs.forEach((ref, ri) => {
       const where = `sections[${si}].refs[${ri}]`;
       if (ref === null || typeof ref !== 'object') {
-        errs.push(`${where}: не объект`);
+        errs.push(`${where}: not an object`);
         return;
       }
       const r = /** @type {StructureRef} */ (ref);
       if (typeof r.chunkId !== 'string') {
-        errs.push(`${where}: chunkId не строка`);
+        errs.push(`${where}: chunkId is not a string`);
         return;
       }
       const chunk = byId.get(r.chunkId);
       if (!chunk) {
-        // Самый важный случай: модель сослалась на несуществующий чанк
-        errs.push(`${where}: чанк ${r.chunkId} не существует`);
+        // The most important case: the model referenced a chunk that does not exist
+        errs.push(`${where}: chunk ${r.chunkId} does not exist`);
         return;
       }
       const len = chunk.text.length;
       const start = r.start ?? 0;
       const end = r.end ?? len;
       if (!Number.isInteger(start) || !Number.isInteger(end)) {
-        errs.push(`${where}: нецелые границы`);
+        errs.push(`${where}: non-integer bounds`);
         return;
       }
       if (start < 0 || end > len || start >= end) {
-        errs.push(`${where}: интервал [${start},${end}) вне чанка длиной ${len}`);
+        errs.push(`${where}: interval [${start},${end}) outside a chunk of length ${len}`);
       }
     });
   });
@@ -212,8 +215,9 @@ export function validateStructure(data, byId) {
 }
 
 /**
- * Собирает текст по валидированной структуре. Текст ТОЛЬКО вырезается,
- * никогда не порождается — заголовки берутся от модели, содержимое из чанков.
+ * Assembles the text from a validated structure. Text is ONLY sliced,
+ * never produced — headings come from the model, content from the
+ * chunks.
  *
  * @param {{sections: StructureSection[]}} structure
  * @param {Map<string, Chunk>} byId
@@ -235,11 +239,11 @@ export function renderStructure(structure, byId) {
 }
 
 /**
- * Человекочитаемая ссылка на источник.
+ * A human-readable reference to the source.
  * @param {Chunk} chunk
  * @returns {string}
  */
 export function sourceLabel(chunk) {
   const name = chunk.path.slice(chunk.path.lastIndexOf('/') + 1) || chunk.path;
-  return chunk.page !== undefined ? `${name}, с. ${chunk.page}` : name;
+  return chunk.page !== undefined ? `${name}, p. ${chunk.page}` : name;
 }

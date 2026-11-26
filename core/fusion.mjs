@@ -1,32 +1,33 @@
-// Слияние результатов BM25 и векторного поиска + переписывание запроса.
+// Fusing BM25 and vector search results + query rewriting.
 //
-// ЗАМЕРЕНО 2026-11-22 (корпус 11 чанков, 12 размеченных вопросов):
-//   метод                         R@1    R@3    MRR
-//   BM25 сырой                    4/12   6/12   0.42
-//   E5 сырой                      8/12  10/12   0.75
-//   гибрид RRF                    8/12  11/12   0.77
-//   гибрид + переписывание       11/12  12/12   0.94
-// Переписывание запроса — самый дешёвый прирост во всём пайплайне:
-// MRR 0.77 -> 0.94 при стоимости ~0 мс (чистая эвристика, без модели).
+// MEASURED 2026-11-22 (a corpus of 11 chunks, 12 labelled questions):
+//   method                        R@1    R@3    MRR
+//   raw BM25                      4/12   6/12   0.42
+//   raw E5                        8/12  10/12   0.75
+//   RRF hybrid                    8/12  11/12   0.77
+//   hybrid + rewriting           11/12  12/12   0.94
+// Query rewriting is the cheapest gain in the whole pipeline: MRR 0.77
+// -> 0.94 at a cost of ~0 ms (pure heuristics, no model).
 
 /** @typedef {import('../types/index.js').Hit} Hit */
 
 /**
  * Reciprocal Rank Fusion.
  *
- * Складывает 1/(k + ранг), а НЕ сами оценки: оценки BM25 и косинусного
- * сходства живут в разных шкалах (BM25 не ограничен сверху, косинус в
- * [-1,1]), и их прямое сложение означало бы случайный вес. RRF использует
- * только ПОРЯДОК, поэтому нормализация не нужна.
+ * It sums 1/(k + rank) and NOT the scores themselves: BM25 scores and
+ * cosine similarities live on different scales (BM25 is unbounded
+ * above, cosine lies in [-1,1]), and adding them directly would mean an
+ * arbitrary weighting. RRF uses only the ORDER, so no normalisation is
+ * needed.
  *
- * k=60 — стандартное значение из статьи Cormack et al. Оно гасит разницу
- * между верхними позициями: разрыв между 1-м и 2-м местом не должен
- * перевешивать согласие двух независимых методов.
+ * k=60 is the standard value from Cormack et al. It damps the
+ * difference between the top positions: the gap between 1st and 2nd
+ * place must not outweigh the agreement of two independent methods.
  *
- * @param {Hit[][]} lists результаты разных методов
+ * @param {Hit[][]} lists results of the different methods
  * @param {object} [opts]
  * @param {number} [opts.k]
- * @param {number[]} [opts.weights] вес каждого списка (по умолчанию 1)
+ * @param {number[]} [opts.weights] weight of each list (1 by default)
  * @param {number} [opts.limit]
  * @returns {Array<{id: string, score: number, ranks: number[]}>}
  */
@@ -53,11 +54,12 @@ export function rrf(lists, { k = 60, weights, limit = 10 } = {}) {
     .slice(0, limit);
 }
 
-// Словарь расширения запроса: разговорное -> термины документов.
-// Ключи и значения хранятся УЖЕ В ВИДЕ ОСНОВ сравнения не будет работать:
-// словарь строится из стемм, а проверять надо stem(слово), иначе все
-// термины дадут «НЕТ» (эта ошибка в замере 2026-11-22 заставила считать,
-// что расширение не срабатывает).
+// The query expansion dictionary: colloquial -> document terms.
+// It is written in Russian on purpose: these are the words of the
+// documents it was measured on. Comparison happens BY STEMS — the
+// dictionary is built from stems, and stem(word) is what must be
+// checked, otherwise every term answers "NO" (that mistake in the
+// 2026-11-22 measurement made it look as if expansion never fired).
 /** @type {Array<[string[], string[]]>} */
 const EXPANSIONS = [
   [['сколько', 'стоит', 'плачу', 'платить', 'доплата'], ['франшиза', 'сумма', 'размер', 'евро']],
@@ -76,11 +78,11 @@ const EXPANSIONS = [
 ];
 
 /**
- * Расширяет запрос терминами предметной области.
+ * Expands a query with domain terms.
  *
- * Чистая эвристика без модели — именно то, что дало MRR 0.77 -> 0.94.
- * Сравнение идёт ПО ОСНОВАМ, потому что словарь и текст запроса стоят в
- * разных словоформах.
+ * Pure heuristics with no model — exactly what gave MRR 0.77 -> 0.94.
+ * The comparison is BY STEMS, because the dictionary and the query text
+ * come in different word forms.
  *
  * @param {string} query
  * @param {(s: string) => string} stemFn
@@ -112,11 +114,11 @@ export function expandQuery(query, stemFn) {
 }
 
 /**
- * Разбивает составной вопрос на части по союзам.
+ * Splits a compound question into parts at the conjunctions.
  *
- * «Какая франшиза и когда платить?» — два разных вопроса, и единый
- * эмбеддинг такого запроса оказывается посередине между двумя темами,
- * не попадая ни в одну.
+ * "What is the deductible and when do I pay?" is two different
+ * questions, and a single embedding of such a query lands in between
+ * the two topics, hitting neither.
  *
  * @param {string} query
  * @returns {string[]}
@@ -130,8 +132,9 @@ export function splitQuestions(query) {
 }
 
 /**
- * Префиксы E5. Без них качество заметно падает — модель обучена на
- * асимметричной паре query/passage (проверено 2026-11-22).
+ * The E5 prefixes. Without them quality drops noticeably — the model
+ * was trained on an asymmetric query/passage pair (verified
+ * 2026-11-22).
  *
  * @param {string} text
  * @returns {string}

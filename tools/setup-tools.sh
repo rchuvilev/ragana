@@ -1,90 +1,93 @@
 #!/bin/sh
-# Внешние программы, которыми читаются не-текстовые форматы.
+# The external programs that read non-text formats.
 #
-# ЧТО И ЗАЧЕМ:
-#   poppler (pdftotext, pdftoppm)  текстовый слой PDF и рендер страниц
-#   tesseract + языки              распознавание картинок и сканов
-#   ffmpeg                         расшифровка аудио и видео
-#   imagemagick (magick)           подготовка картинок для Florence-2
+# WHAT AND WHY:
+#   poppler (pdftotext, pdftoppm)  the PDF text layer and page rendering
+#   tesseract + languages          recognition of images and scans
+#   ffmpeg                         audio and video transcription
+#   imagemagick (magick)           image preparation for Florence-2
 #
-# ПОЧЕМУ НЕ ВШИТЫ В БИНАРЬ, как модели: tesseract с набором языков весит
-# сотни мегабайт, а ffmpeg и poppler у большинства уже стоят. Вшивание
-# раздуло бы бинарь ради того, что ставится одной командой.
+# WHY THEY ARE NOT EMBEDDED INTO THE BINARY the way the models are:
+# tesseract with its language set weighs hundreds of megabytes, and most
+# people already have ffmpeg and poppler. Embedding would bloat the
+# binary for something a single command installs.
 #
-# ПОЧЕМУ НЕ ФАТАЛЬНО: без них работают текст, Markdown, CSV, HTML и PDF с
-# текстовым слоем, то есть основное. Поэтому скрипт всегда завершается
-# успешно, но вслух говорит, чего не хватает.
+# WHY IT IS NOT FATAL: without them text, Markdown, CSV, HTML and PDFs
+# with a text layer still work, i.e. the essentials. So the script
+# always exits successfully, but says out loud what is missing.
 #
-# СТАВИТСЯ АВТОМАТИЧЕСКИ ТОЛЬКО ЧЕРЕЗ brew: он не требует прав
-# администратора. apt и scoop — команда печатается, запускает человек:
-# тихо просить пароль sudo из скрипта установки неприлично.
+# AUTOMATIC INSTALLATION HAPPENS ONLY THROUGH brew: it needs no
+# administrator rights. For apt and scoop the command is printed and the
+# person runs it: quietly asking for a sudo password from an install
+# script is impolite.
 set -e
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
 report() {
-  for pair in "pdftotext:текстовый слой PDF" \
-              "pdftoppm:рендер страниц PDF для OCR" \
-              "tesseract:распознавание картинок и сканов" \
-              "ffmpeg:расшифровка аудио и видео" \
-              "ffprobe:длительность аудио и видео" \
-              "magick:описание картинок через Florence-2"; do
+  for pair in "pdftotext:the PDF text layer" \
+              "pdftoppm:rendering PDF pages for OCR" \
+              "tesseract:recognition of images and scans" \
+              "ffmpeg:audio and video transcription" \
+              "ffprobe:audio and video duration" \
+              "magick:image descriptions through Florence-2"; do
     bin=${pair%%:*}
     what=${pair#*:}
     if have "$bin"; then
-      printf '  есть: %-10s %s\n' "$bin" "$what"
+      printf '  ok:      %-10s %s\n' "$bin" "$what"
     else
-      printf '  НЕТ:  %-10s %s\n' "$bin" "$what"
+      printf '  MISSING: %-10s %s\n' "$bin" "$what"
     fi
   done
 }
 
-echo "внешние программы"
+echo "external programs"
 report
 
 missing=''
 have pdftotext || missing="$missing poppler"
 have tesseract || missing="$missing tesseract"
 have ffmpeg    || missing="$missing ffmpeg"
-have ffprobe   || missing="$missing ffmpeg"   # тот же пакет
+have ffprobe   || missing="$missing ffmpeg"   # the same package
 have magick    || missing="$missing imagemagick"
 
-[ -z "$missing" ] && { echo "  всё на месте"; exit 0; }
+[ -z "$missing" ] && { echo "  all present"; exit 0; }
 
 echo
 case "$(uname -s)" in
   Darwin)
     if have brew; then
-      # tesseract-lang — остальные 60+ языков: без него распознаётся
-      # только английский, а значение по умолчанию у нас rus+eng.
+      # tesseract-lang holds the other 60+ languages: without it only
+      # English is recognised, while our default is rus+eng.
       pkgs=$(printf '%s' "$missing" | sed 's/tesseract/tesseract tesseract-lang/')
-      echo "ставлю через brew:$pkgs"
-      # 🔴 NONINTERACTIVE обязателен: brew спрашивает «Do you want to
-      # proceed? [y/n]», и из скрипта это либо зависание, либо
-      # «Invalid input» в ответ на пустой stdin.
+      echo "installing through brew:$pkgs"
+      # 🔴 NONINTERACTIVE is mandatory: brew asks "Do you want to
+      # proceed? [y/n]", and from a script that is either a hang or an
+      # "Invalid input" in response to an empty stdin.
       # shellcheck disable=SC2086
       NONINTERACTIVE=1 brew install $pkgs || {
-        # Чаще всего это блокировка: brew уже ставит то же самое в другом
-        # окне. Повторять нечего, человек доведёт сам.
-        echo "  не удалось — поставьте вручную: brew install$pkgs"
+        # Most often this is a lock: brew is already installing the
+        # same thing in another window. There is nothing to retry, the
+        # person will finish it.
+        echo "  failed — install it by hand: brew install$pkgs"
       }
     else
-      echo "поставьте вручную: brew install$missing"
+      echo "install it by hand: brew install$missing"
     fi
     ;;
   Linux)
     apt_pkgs=$(printf '%s' "$missing" \
       | sed 's/poppler/poppler-utils/; s/tesseract/tesseract-ocr tesseract-ocr-rus/')
-    echo "поставьте вручную (нужен sudo):"
+    echo "install it by hand (sudo required):"
     echo "  sudo apt install$apt_pkgs"
     ;;
   *)
-    echo "поставьте вручную: scoop install$missing"
+    echo "install it by hand: scoop install$missing"
     ;;
 esac
 
 echo
-echo "итог:"
+echo "result:"
 report
-# Успех в любом случае: без этих программ основная часть форматов читается.
+# Success either way: without these programs most formats still read.
 exit 0

@@ -1,4 +1,4 @@
-// Устойчивость индексации: один сбойный файл не должен стоить всей работы.
+// Indexing resilience: one failing file must not cost all the work.
 
 import { test, expect } from 'bun:test';
 import { rm, writeFile } from 'node:fs/promises';
@@ -11,14 +11,14 @@ import type { Embedder } from '../src/types.ts';
 
 const tmp = () => `/tmp/ragana-idx-${Math.random().toString(36).slice(2)}`;
 
-/** Эмбеддер-заглушка: падает ровно на том тексте, который помечен. */
+/** A stub embedder: it crashes on exactly the text that is marked. */
 function stubEmbedder(poison: string): Embedder {
   return {
     dim: 4,
     async embed(texts: string[]): Promise<Float32Array[]> {
       if (texts.some((t) => t.includes(poison))) {
-        // Воспроизводим настоящее падение: на styles.txt в 3.7 МБ
-        // токенизатор отдавал ровно это.
+        // We reproduce the real crash: on a 3.7 MB styles.txt the
+        // tokenizer returned exactly this.
         throw new RangeError('Maximum call stack size exceeded.');
       }
       return texts.map(() => Float32Array.from([1, 0, 0, 0]));
@@ -26,7 +26,7 @@ function stubEmbedder(poison: string): Embedder {
   };
 }
 
-test('🔴 падение на одном файле не теряет уже обработанные', async () => {
+test('🔴 a crash on one file does not lose what was already processed', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   const doc = (name: string, body: string) =>
@@ -38,12 +38,12 @@ test('🔴 падение на одном файле не теряет уже о
 
   const report = await runIndex(layout, stubEmbedder('ОТРАВА'));
 
-  // 1. Индексация ДОШЛА ДО КОНЦА, а не упала на втором файле
+  // 1. The indexing RAN TO THE END instead of dying on the second file
   expect(report.warnings.some((w) => w.includes('б-сбойный.txt'))).toBe(true);
   expect(report.chunksAdded).toBeGreaterThan(0);
 
-  // 2. Реестр на диске помнит обработанные и НЕ помнит сбойный —
-  //    значит, повторный запуск возьмётся только за него
+  // 2. The registry on disk remembers the processed files and does NOT
+  //    remember the failing one — so a repeat run takes on only that one
   const registry = (await loadKnowledgeBase(layout.registryFile)).filesProcessed;
   expect(Object.keys(registry)).toContain('а-первый.txt');
   expect(Object.keys(registry)).toContain('в-третий.txt');
@@ -52,24 +52,24 @@ test('🔴 падение на одном файле не теряет уже о
   await rm(base, { recursive: true, force: true });
 });
 
-test('🔴 повторный запуск берётся только за сбойный файл', async () => {
+test('🔴 a repeat run takes on only the failing file', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   await writeFile(join(layout.docsDir, 'хороший.txt'), 'Первое. Второе. Третье.', 'utf8');
   await writeFile(join(layout.docsDir, 'плохой.txt'), 'Внутри ОТРАВА. И ещё.', 'utf8');
 
   await runIndex(layout, stubEmbedder('ОТРАВА'));
-  // Второй проход с исправным эмбеддером: хороший файл уже в реестре
+  // The second pass with a working embedder: the good file is already in the registry
   const second = await runIndex(layout, stubEmbedder('НИЧЕГО'));
 
   expect(second.added + second.changed).toBe(1);
-  expect(second.same).toBeGreaterThanOrEqual(2);  // хороший + ПРОЧТИ-МЕНЯ
+  expect(second.same).toBeGreaterThanOrEqual(2);  // the good one + README
   expect(second.warnings.length).toBe(0);
 
   await rm(base, { recursive: true, force: true });
 });
 
-test('🟢 правила из knowledgebase.json отсеивают файлы', async () => {
+test('🟢 the knowledgebase.json rules filter files out', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   const doc = (name: string, body: string) =>
@@ -77,7 +77,7 @@ test('🟢 правила из knowledgebase.json отсеивают файлы'
 
   await doc('договор.txt', 'Франшиза 300 евро. Выплата десять дней. Третье.');
   await doc('стили.css', 'Какой-то стиль. Ещё строка. И третья.');
-  // 2 МБ одной строкой — ровно тот случай, ради которого правило и нужно
+  // 2 MB on one line — exactly the case the rule exists for
   await doc('выгрузка.txt', 'x'.repeat(2 * 1024 * 1024));
 
   const kb = await loadKnowledgeBase(layout.registryFile);
@@ -88,8 +88,8 @@ test('🟢 правила из knowledgebase.json отсеивают файлы'
   const report = await runIndex(layout, stubEmbedder('НИЧЕГО'));
 
   expect(report.skipped).toBe(2);
-  // отсев ВИДЕН, а не молчалив
-  expect(report.warnings.some((w) => w.includes('пропущено по правилам'))).toBe(true);
+  // the filtering is VISIBLE, not silent
+  expect(report.warnings.some((w) => w.includes('skipped by the knowledgebase.json rules'))).toBe(true);
 
   const processed = Object.keys(
     (await loadKnowledgeBase(layout.registryFile)).filesProcessed,
@@ -101,11 +101,11 @@ test('🟢 правила из knowledgebase.json отсеивают файлы'
   await rm(base, { recursive: true, force: true });
 });
 
-test('🔴 правило, добавленное ПОСЛЕ индексации, убирает уже проиндексированное', async () => {
+test('🔴 a rule added AFTER indexing removes what was already indexed', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
-  // Предложения длиннее 20 символов: более короткие фрагменты
-  // индексатор отбрасывает, и удалять было бы нечего.
+  // Sentences longer than 20 characters: the indexer drops shorter
+  // chunks, and there would be nothing to delete.
   await writeFile(join(layout.docsDir, 'лишний.css'),
     'Правило оформления заголовка страницы. Отступы и поля для таблицы. '
     + 'Шрифт основного текста документа.', 'utf8');
@@ -119,8 +119,8 @@ test('🔴 правило, добавленное ПОСЛЕ индексаци�
   const kb = await loadKnowledgeBase(layout.registryFile);
   await saveKnowledgeBase(layout.registryFile, { ...kb, excludeFileRegex: '\\.css$' });
 
-  // Отсеянный файл выглядит как исчезнувший, поэтому его фрагменты
-  // уходят из базы обычным путём удаления — правило работает задним числом.
+  // A filtered-out file looks as if it had vanished, so its chunks leave
+  // the database through the ordinary deletion path — the rule is retroactive.
   const second = await runIndex(layout, stubEmbedder('НИЧЕГО'));
   expect(second.removed).toBe(1);
   expect(second.chunksRemoved).toBeGreaterThan(0);
@@ -130,14 +130,14 @@ test('🔴 правило, добавленное ПОСЛЕ индексаци�
   await rm(base, { recursive: true, force: true });
 });
 
-test('негодный регэксп не роняет индексацию, а сообщает о себе', async () => {
+test('a bad regexp does not kill indexing but reports itself', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
   await writeFile(join(layout.docsDir, 'док.txt'), 'Первое. Второе. Третье.', 'utf8');
   const kb = await loadKnowledgeBase(layout.registryFile);
   await saveKnowledgeBase(layout.registryFile, { ...kb, excludeFileRegex: '([' });
 
-  // Опечатка в одной строке файла не должна лишать человека индексации
+  // A typo in one line of the file must not deprive a person of indexing
   const report = await runIndex(layout, stubEmbedder('НИЧЕГО'));
   expect(report.warnings.some((w) => w.includes('excludeFileRegex'))).toBe(true);
   expect(report.skipped).toBe(0);

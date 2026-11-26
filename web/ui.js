@@ -1,47 +1,49 @@
-// Интерфейс на React без шага сборки.
+// The interface in React with no build step.
 //
-// 🔴 React 19 НЕ ЭКСПОРТИРУЕТ `h` — только `createElement`. Проверено
-// исполнением: `import { h } from 'react'` даёт undefined, и htm.bind(h)
-// молча не рендерит ничего. Поэтому биндим createElement.
+// 🔴 React 19 DOES NOT EXPORT `h` — only `createElement`. Verified by
+// running it: `import { h } from 'react'` gives undefined, and
+// htm.bind(h) silently renders nothing. So we bind createElement.
 //
-// htm даёт JSX-подобный синтаксис через шаблонные строки — компиляция не
-// нужна, файл грузится браузером как есть. Это сохраняет главное
-// свойство сборки: те же файлы работают в браузере, Android WebView и
-// Chrome-расширении без бандлера.
+// htm gives a JSX-like syntax through template strings — no
+// compilation needed, the browser loads the file as it is. That
+// preserves the build's main property: the same files work in a
+// browser, an Android WebView and a Chrome extension with no bundler.
 //
-// Зависимости тянутся с CDN и кэшируются браузером; при офлайне после
-// первого визита их отдаёт service worker.
+// The dependencies come from a CDN and are cached by the browser;
+// offline, after the first visit, the service worker serves them.
 
 import { createElement, useState, useCallback, useRef } from 'https://esm.sh/react@19';
 import { createRoot } from 'https://esm.sh/react-dom@19/client';
 import htm from 'https://esm.sh/htm@3';
 
-// 🔴 При `import htm from ...` значение УЖЕ является функцией.
-// Обращение к .default давало undefined и падение
-// 'Cannot read properties of undefined (reading bind)' — при
-// ДИНАМИЧЕСКОМ импорте default нужен, при статическом нет.
-// Поймано исполнением: сравнили оба способа в браузере.
+// 🔴 With `import htm from ...` the value IS ALREADY a function.
+// Touching .default gave undefined and the crash
+// 'Cannot read properties of undefined (reading bind)' — with a
+// DYNAMIC import default is needed, with a static one it is not.
+// Caught by running it: both ways were compared in the browser.
 const html = htm.bind(createElement);
 
-/** Подпись источника с координатой: страница либо таймкод. */
+/** The source label with its coordinate: a page or a timecode. */
 function sourceOf(chunk) {
   const name = chunk.path;
   if (chunk.label) return `${name} (${chunk.label})`;
-  if (chunk.page !== undefined && chunk.page !== null) return `${name} (с. ${chunk.page})`;
+  if (chunk.page !== undefined && chunk.page !== null) return `${name} (p. ${chunk.page})`;
   return name;
 }
 
-const VIA_LABEL = { hybrid: 'смысл + слова', vector: 'смысл', lexical: 'слова' };
+const VIA_LABEL = { hybrid: 'meaning + words', vector: 'meaning', lexical: 'words' };
 
 /**
- * Подсветка совпадений.
+ * Highlighting the matches.
  *
- * 🔴 Граница слова через \p{L}, а НЕ \b: последний определён через
- * [A-Za-z0-9_] и с кириллицей не работает — проверено замером, из-за
- * этого 17 правил синонимов однажды молча не срабатывали.
+ * 🔴 The word boundary goes through \p{L} and NOT \b: the latter is
+ * defined via [A-Za-z0-9_] and does not work with Cyrillic — verified
+ * by measurement, which is why 17 synonym rules once silently never
+ * fired.
  *
- * Возвращает массив узлов, а не HTML-строку: dangerouslySetInnerHTML на
- * пользовательском тексте — это внедрение разметки из документа.
+ * Returns an array of nodes rather than an HTML string:
+ * dangerouslySetInnerHTML over user text means injecting markup from
+ * the document.
  */
 function highlight(text, terms) {
   const safe = terms
@@ -76,11 +78,11 @@ function Citation({ cite, index, terms }) {
 }
 
 /**
- * Панель поиска.
+ * The search panel.
  *
- * Многострочное поле вместо однострочного: запрос может быть длинным
- * вопросом, а в input его не видно целиком. Enter отправляет,
- * Shift+Enter переносит строку — как принято в чатах.
+ * A multi-line field instead of a single-line one: a query can be a
+ * long question, and an input does not show it whole. Enter submits,
+ * Shift+Enter inserts a line break — as is customary in chats.
  */
 function SearchPanel({ onSearch, busy, disabled }) {
   const [query, setQuery] = useState('');
@@ -106,7 +108,7 @@ function SearchPanel({ onSearch, busy, disabled }) {
         ref=${area}
         class="prompt"
         rows="3"
-        placeholder="Задайте вопрос по документам. Enter — найти, Shift+Enter — новая строка."
+        placeholder="Ask a question about your documents. Enter to search, Shift+Enter for a new line."
         value=${query}
         disabled=${disabled}
         onInput=${(e) => setQuery(e.target.value)}
@@ -114,18 +116,18 @@ function SearchPanel({ onSearch, busy, disabled }) {
       />
       <div class="ask-row">
         <button class="primary" onClick=${submit} disabled=${busy || disabled || !query.trim()}>
-          ${busy ? 'Ищу…' : 'Найти'}
+          ${busy ? 'Searching…' : 'Search'}
         </button>
         <label class="muted small">
           <input type="checkbox" checked=${expand} onChange=${(e) => setExpand(e.target.checked)} />
-          расширять запрос
+          expand the query
         </label>
         <label class="muted small">
-          режим
+          mode
           <select value=${mode} onChange=${(e) => setMode(e.target.value)}>
-            <option value="vector">смысл</option>
-            <option value="hybrid">смысл + слова</option>
-            <option value="lexical">только слова</option>
+            <option value="vector">meaning</option>
+            <option value="hybrid">meaning + words</option>
+            <option value="lexical">words only</option>
           </select>
         </label>
       </div>
@@ -137,14 +139,14 @@ function Results({ result, terms }) {
   if (!result) return null;
 
   if (result.citations.length === 0) {
-    return html`<div class="card muted">Ничего не найдено по запросу «${result.prompt}»</div>`;
+    return html`<div class="card muted">Nothing found for "${result.prompt}"</div>`;
   }
 
   return html`
     <section>
       ${result.queries && result.queries.length > 1 && html`
         <div class="muted small split-note">
-          вопрос разбит на ${result.queries.length}: ${result.queries.join(' | ')}
+          the question was split into ${result.queries.length}: ${result.queries.join(' | ')}
         </div>
       `}
       ${result.added && result.added.length > 0 && html`
@@ -154,18 +156,19 @@ function Results({ result, terms }) {
         <${Citation} key=${c.chunk.id ?? i} cite=${c} index=${i + 1} terms=${terms} />
       `)}
       <div class="muted small split-note">
-        ${result.citations.length} цитат за ${Math.round(result.tookMs)} мс
+        ${result.citations.length} citations in ${Math.round(result.tookMs)} ms
       </div>
     </section>
   `;
 }
 
 /**
- * Монтирует панель поиска.
+ * Mounts the search panel.
  *
- * Вызывается из app.js после готовности движка: React отвечает ТОЛЬКО за
- * поиск и вывод, а выбор папки с индексацией остаются на обычном DOM —
- * переписывать работающее ради единообразия незачем.
+ * Called from app.js once the engine is ready: React is responsible
+ * ONLY for search and output, while folder selection and indexing stay
+ * on plain DOM — there is no reason to rewrite what works for the sake
+ * of uniformity.
  */
 export function mountSearch(container, { onSearch }) {
   let setStateExternal = null;
@@ -198,7 +201,7 @@ export function mountSearch(container, { onSearch }) {
   createRoot(container).render(createElement(Root));
 
   return {
-    /** Сброс выдачи — например, после очистки индекса. */
+    /** Clearing the results — for example after the index is reset. */
     clear() {
       setStateExternal?.setResult(null);
     },

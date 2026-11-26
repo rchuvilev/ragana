@@ -1,26 +1,29 @@
-// ФС-снимок: структура дерева + хэш содержимого каждого файла.
+// A filesystem snapshot: the tree structure plus a content hash for
+// every file.
 //
-// ПОЧЕМУ ХЭШ, А НЕ mtime+size (замена прежнего подхода):
-//   1. Android SAF/MTP и многие файловые менеджеры СОХРАНЯЮТ mtime исходника
-//      при копировании, так что отредактированный файл приезжает со старым
-//      временем — правка не попала бы в переиндексацию никогда.
-//   2. Chrome-расширение через File System Access API отдаёт lastModified,
-//      который для некоторых источников просто равен времени ЧТЕНИЯ.
-//   3. Перемещение/переименование по mtime выглядит как «удалили и создали»
-//      => повторный эмбеддинг всего файла. По хэшу это бесплатный rename.
+// WHY A HASH AND NOT mtime+size (replacing the earlier approach):
+//   1. Android SAF/MTP and many file managers PRESERVE the source's
+//      mtime when copying, so an edited file arrives with the old time
+//      — the edit would never make it into reindexing.
+//   2. A Chrome extension through the File System Access API reports a
+//      lastModified that for some sources simply equals the READ time.
+//   3. A move/rename judged by mtime looks like "deleted and created"
+//      => re-embedding the whole file. By hash it is a free rename.
 //
-// ЦЕНА ИЗМЕРЕНА (test/hashbench.mjs, этот Snapdragon 732G):
-//   WebCrypto SHA-256 = 698 МБ/с; 1 ГБ документов = 1.4 с.
-// Эмбеддинг ОДНОГО чанка — 438 мс. То есть хэширование гигабайта стоит
-// меньше, чем 4 чанка. Предфильтр по mtime для КОРРЕКТНОСТИ не нужен,
-// он оставлен только как необязательный ускоритель (см. fastSkip).
+// THE PRICE IS MEASURED (test/hashbench.mjs, this Snapdragon 732G):
+//   WebCrypto SHA-256 = 698 MB/s; 1 GB of documents = 1.4 s.
+// Embedding ONE chunk takes 438 ms. That is, hashing a gigabyte costs
+// less than 4 chunks. A pre-filter by mtime is not needed for
+// CORRECTNESS; it is kept only as an optional accelerator (see
+// fastSkip).
 
 /**
- * Хэш содержимого. Возвращает hex-строку.
+ * The content hash. Returns a hex string.
  *
- * Тип subtle задан СТРУКТУРНО, а не как DOM-ный SubtleCrypto: в Node это
- * webcrypto.subtle, в браузере — crypto.subtle, и их номинальные типы
- * не совпадают, хотя оба умеют digest(). Ядро обязано работать в обоих.
+ * The subtle type is given STRUCTURALLY rather than as the DOM
+ * SubtleCrypto: in Node it is webcrypto.subtle, in the browser
+ * crypto.subtle, and their nominal types do not match even though both
+ * can digest(). The core has to work in both.
  *
  * @param {{digest: (alg: string, data: any) => Promise<ArrayBuffer>}} subtle
  * @param {ArrayBufferView | ArrayBuffer} bytes
@@ -37,9 +40,9 @@ export async function hashBytes(subtle, bytes) {
 }
 
 /**
- * Запись о файле в снимке.
- * mtime/size хранятся НЕ для сравнения, а чтобы дать fastSkip шанс
- * пропустить хэширование заведомо нетронутых файлов.
+ * A file's record in the snapshot.
+ * mtime/size are stored NOT for comparison but to give fastSkip a
+ * chance to skip hashing files that are obviously untouched.
  *
  * @param {string} path
  * @param {string} hash
@@ -52,13 +55,14 @@ export function entry(path, hash, size, mtime = 0) {
 }
 
 /**
- * Можно ли пропустить перечитывание файла.
+ * Whether re-reading the file can be skipped.
  *
- * Применимо ТОЛЬКО когда mtime И size совпадают: тогда файл почти наверняка
- * не менялся, и мы переиспользуем старый хэш. Если mtime недостоверен
- * (то есть изменился зря), мы просто пересчитаем хэш и увидим, что он
- * прежний — лишняя работа, но НЕ потеря изменения. Асимметрия намеренная:
- * ошибка в сторону «перепроверить» безопасна, в сторону «пропустить» — нет.
+ * Applicable ONLY when both mtime AND size match: then the file almost
+ * certainly has not changed, and we reuse the old hash. When mtime is
+ * unreliable (i.e. changed for nothing) we simply recompute the hash
+ * and see that it is the same — extra work, but NOT a lost change. The
+ * asymmetry is deliberate: erring towards "check again" is safe,
+ * erring towards "skip" is not.
  *
  * @param {{size: number, mtime: number}} now
  * @param {{hash?: string, size: number, mtime: number} | null | undefined} prev
@@ -75,10 +79,11 @@ export function fastSkip(now, prev) {
 }
 
 /**
- * Сравнение двух снимков. Ключ сравнения — ХЭШ, а не время.
+ * Comparing two snapshots. The comparison key is the HASH, not time.
  *
- * Отдельно выделены renamed: содержимое уже проиндексировано, нужно лишь
- * переписать путь у существующих чанков — без повторного эмбеддинга.
+ * renamed is singled out: the content is already indexed, and only the
+ * path of the existing chunks has to be rewritten — with no
+ * re-embedding.
  *
  * @param {Map<string, {hash: string, size: number}>} now
  * @param {Map<string, {hash: string, size: number}>} prev
@@ -101,9 +106,10 @@ export function diffSnapshots(now, prev) {
     if (!now.has(path)) removed.push(path);
   }
 
-  // Переименование: исчезнувший путь и появившийся с ТЕМ ЖЕ хэшем.
-  // Хэш -> СПИСОК исчезнувших путей, чтобы несколько одинаковых файлов
-  // не схлопнулись в одно сопоставление (дубликаты в папке — норма).
+  // A rename: a path that vanished and one that appeared with THE SAME
+  // hash. Hash -> a LIST of vanished paths, so that several identical
+  // files do not collapse into a single match (duplicates in a folder
+  // are normal).
   /** @type {Map<string, string[]>} */
   const goneByHash = new Map();
   for (const path of removed) {
@@ -148,7 +154,7 @@ export function hasWork(d) {
 }
 
 /**
- * Старые чанки, подлежащие удалению (изменённые + удалённые, НЕ переименованные).
+ * Old chunks due for deletion (changed + removed, NOT renamed).
  * @param {import('../types/index.js').SnapshotDiff} d
  * @returns {string[]}
  */
@@ -157,7 +163,7 @@ export function pathsToPurge(d) {
 }
 
 /**
- * Файлы, требующие чтения и эмбеддинга.
+ * Files that require reading and embedding.
  * @param {import('../types/index.js').SnapshotDiff} d
  * @returns {string[]}
  */
@@ -170,11 +176,11 @@ export function pathsToIngest(d) {
  * @returns {string}
  */
 export function describe(d) {
-  if (!hasWork(d)) return `актуально: ${d.same.length} файлов`;
+  if (!hasWork(d)) return `up to date: ${d.same.length} files`;
   const p = [];
-  if (d.added.length) p.push(`новых ${d.added.length}`);
-  if (d.changed.length) p.push(`изменённых ${d.changed.length}`);
-  if (d.renamed.length) p.push(`перемещённых ${d.renamed.length}`);
-  if (d.removed.length) p.push(`удалённых ${d.removed.length}`);
-  return `${p.join(', ')} (без изменений ${d.same.length})`;
+  if (d.added.length) p.push(`new ${d.added.length}`);
+  if (d.changed.length) p.push(`changed ${d.changed.length}`);
+  if (d.renamed.length) p.push(`moved ${d.renamed.length}`);
+  if (d.removed.length) p.push(`removed ${d.removed.length}`);
+  return `${p.join(', ')} (unchanged ${d.same.length})`;
 }

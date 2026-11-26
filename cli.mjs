@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// ragana — локальный RAG по папке с документами.
+// ragana — local RAG over a folder of documents.
 //
-//   ragana index --dir ./docs            проиндексировать (только изменения)
-//   ragana ask   --dir ./docs "вопрос"   спросить с цитатами
-//   ragana status --dir ./docs           что в индексе
-//   ragana reset --dir ./docs            сбросить индекс
+//   ragana index --dir ./docs             index it (changes only)
+//   ragana ask   --dir ./docs "question"  ask, with citations
+//   ragana status --dir ./docs            what is in the index
+//   ragana reset --dir ./docs             reset the index
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join, resolve, basename } from 'node:path';
@@ -23,9 +23,9 @@ const C = {
   c: (s) => `\x1b[36m${s}\x1b[0m`,
 };
 
-// Флаги-переключатели НЕ принимают значение. Без этого списка
-// `ask --dir X --json "вопрос"` съедал вопрос как значение --json,
-// и команда жаловалась на отсутствие вопроса.
+// Switch flags take NO value. Without this list
+// `ask --dir X --json "question"` swallowed the question as the value
+// of --json, and the command then complained about a missing question.
 const BOOLEAN_FLAGS = new Set(['json', 'no-expand', 'help', 'quiet']);
 
 /** @param {string[]} argv */
@@ -56,9 +56,9 @@ function parseArgs(argv) {
 const indexPath = (dir) => join(dir, '.ragana', 'index.json');
 
 /**
- * Сохранение индекса. Векторы кладутся как обычный массив чисел —
- * JSON не умеет Float32Array, а base64 экономил бы место ценой
- * нечитаемости файла, который полезно уметь открыть глазами.
+ * Saving the index. Vectors are written as a plain array of numbers —
+ * JSON cannot do Float32Array, and base64 would save space at the cost
+ * of making a file unreadable that is useful to open by eye.
  * @param {string} dir
  * @param {Engine} engine
  */
@@ -105,9 +105,10 @@ async function load(dir, engine) {
 }
 
 /**
- * Эмбеддер выбирается по доступности модели. Если её нет — честный
- * отказ с инструкцией, а не молчаливая деградация к заглушке:
- * заглушка выдала бы правдоподобные, но бессмысленные результаты.
+ * The embedder is chosen by the model's availability. When it is
+ * absent — an honest refusal with instructions, not a silent
+ * degradation to a stub: a stub would produce plausible but meaningless
+ * results.
  * @param {string} modelDir
  */
 async function makeEmbedder(modelDir) {
@@ -116,7 +117,7 @@ async function makeEmbedder(modelDir) {
 }
 
 /** @param {number} ms */
-const human = (ms) => (ms < 1000 ? `${Math.round(ms)} мс` : `${(ms / 1000).toFixed(1)} с`);
+const human = (ms) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 
 async function main() {
   const { _, flags } = parseArgs(process.argv.slice(2));
@@ -125,26 +126,26 @@ async function main() {
   const modelDir = String(flags.model ?? join(process.cwd(), 'models/multilingual-e5-small'));
 
   if (!cmd || cmd === 'help' || flags.help) {
-    console.log(`${C.b('ragana')} — локальный RAG по папке с документами
+    console.log(`${C.b('ragana')} — local RAG over a folder of documents
 
-  ${C.c('ragana index')}  --dir <папка>            проиндексировать изменения
-  ${C.c('ragana ask')}    --dir <папка> "вопрос"   спросить с цитатами
-  ${C.c('ragana status')} --dir <папка>            состояние индекса
-  ${C.c('ragana reset')}  --dir <папка>            удалить индекс
+  ${C.c('ragana index')}  --dir <folder>             index the changes
+  ${C.c('ragana ask')}    --dir <folder> "question"  ask, with citations
+  ${C.c('ragana status')} --dir <folder>             the index's state
+  ${C.c('ragana reset')}  --dir <folder>             delete the index
 
-${C.dim('Флаги:')}
-  --model <путь>   каталог модели (по умолчанию ./models/multilingual-e5-small)
-  --k <N>          сколько цитат показать (по умолчанию 5)
-  --no-expand      не расширять запрос синонимами
-  --mode <режим>   hybrid (по умолчанию) | vector | lexical
-  --json           машиночитаемый вывод`);
+${C.dim('Flags:')}
+  --model <path>   the model directory (./models/multilingual-e5-small by default)
+  --k <N>          how many citations to show (5 by default)
+  --no-expand      do not expand the query with synonyms
+  --mode <mode>    hybrid (default) | vector | lexical
+  --json           machine-readable output`);
     return;
   }
 
   if (cmd === 'reset') {
     const { rm } = await import('node:fs/promises');
     await rm(join(dir, '.ragana'), { recursive: true, force: true });
-    console.log(C.g('индекс удалён'));
+    console.log(C.g('index deleted'));
     return;
   }
 
@@ -152,29 +153,29 @@ ${C.dim('Флаги:')}
     const engine = new Engine({ embedder: { dim: 384, embed: async () => [] } });
     const ok = await load(dir, engine);
     if (!ok) {
-      console.log(C.y('индекса нет — запустите: ragana index --dir ' + dir));
+      console.log(C.y('there is no index — run: ragana index --dir ' + dir));
       return;
     }
-    console.log(`${C.b('папка')}   ${dir}`);
-    console.log(`${C.b('файлов')}  ${engine.fileCount}`);
-    console.log(`${C.b('чанков')}  ${engine.chunkCount}`);
+    console.log(`${C.b('folder')}  ${dir}`);
+    console.log(`${C.b('files')}   ${engine.fileCount}`);
+    console.log(`${C.b('chunks')}  ${engine.chunkCount}`);
     const bytes = [...engine.files.values()].reduce((s, f) => s + f.size, 0);
-    console.log(`${C.b('объём')}   ${(bytes / 1048576).toFixed(2)} МБ`);
+    console.log(`${C.b('size')}    ${(bytes / 1048576).toFixed(2)} MB`);
     return;
   }
 
   if (cmd === 'index') {
     const t0 = performance.now();
-    process.stdout.write('загрузка модели... ');
+    process.stdout.write('loading the model... ');
     const embedder = await makeEmbedder(modelDir);
     console.log(C.dim(human(performance.now() - t0)));
 
     const engine = new Engine({ embedder });
     await load(dir, engine);
 
-    process.stdout.write('сканирование... ');
+    process.stdout.write('scanning... ');
     const { files, skipped } = await scanDir(dir, { prev: engine.files });
-    console.log(`${files.size} файлов` + (skipped.length ? C.dim(`, пропущено ${skipped.length}`) : ''));
+    console.log(`${files.size} files` + (skipped.length ? C.dim(`, skipped ${skipped.length}`) : ''));
     for (const s of skipped.slice(0, 5)) console.log(C.dim(`  ~ ${s.path}: ${s.why}`));
 
     let lastFile = '';
@@ -190,22 +191,22 @@ ${C.dim('Флаги:')}
     process.stdout.write(`\r${' '.repeat(70)}\r`);
 
     await save(dir, engine);
-    console.log(C.g('готово: ') + res.summary);
-    console.log(C.dim(`чанков в индексе: ${engine.chunkCount}, время ${human(performance.now() - t0)}`));
+    console.log(C.g('done: ') + res.summary);
+    console.log(C.dim(`chunks in the index: ${engine.chunkCount}, time ${human(performance.now() - t0)}`));
     return;
   }
 
   if (cmd === 'ask') {
     const question = _.slice(1).join(' ').trim();
     if (!question) {
-      console.error(C.r('укажите вопрос: ragana ask --dir ./docs "как оформить отпуск"'));
+      console.error(C.r('give a question: ragana ask --dir ./docs "how do I request leave"'));
       process.exitCode = 1;
       return;
     }
     const embedder = await makeEmbedder(modelDir);
     const engine = new Engine({ embedder });
     if (!(await load(dir, engine))) {
-      console.error(C.r('индекса нет — сначала: ragana index --dir ' + dir));
+      console.error(C.r('there is no index — first run: ragana index --dir ' + dir));
       process.exitCode = 1;
       return;
     }
@@ -231,26 +232,26 @@ ${C.dim('Флаги:')}
 
     if (r.added.length) console.log(C.dim(`+ ${r.added.join(' ')}`));
     if (r.citations.length === 0) {
-      console.log(C.y('ничего не найдено'));
+      console.log(C.y('nothing found'));
       return;
     }
     console.log();
     r.citations.forEach((c, i) => {
-      const via = c.via === 'hybrid' ? C.g('оба') : c.via === 'lexical' ? C.y('слова') : C.c('смысл');
+      const via = c.via === 'hybrid' ? C.g('both') : c.via === 'lexical' ? C.y('words') : C.c('meaning');
       console.log(`${C.b(`[${i + 1}]`)} ${C.b(sourceLabel(c.chunk))}  ${C.dim(`${via} ${c.score.toFixed(4)}`)}`);
       console.log(`    ${c.chunk.text.replace(/\n/g, '\n    ')}`);
       console.log();
     });
-    console.log(C.dim(`${r.citations.length} цитат за ${human(took)}`));
-    if (r.dropped.length) console.log(C.r(`висячих ссылок: ${r.dropped.length} — переиндексируйте`));
+    console.log(C.dim(`${r.citations.length} citations in ${human(took)}`));
+    if (r.dropped.length) console.log(C.r(`dangling references: ${r.dropped.length} — reindex`));
     return;
   }
 
-  console.error(C.r(`неизвестная команда: ${cmd}`));
+  console.error(C.r(`unknown command: ${cmd}`));
   process.exitCode = 1;
 }
 
 main().catch((e) => {
-  console.error(C.r('ошибка: ') + (e?.message ?? String(e)));
+  console.error(C.r('error: ') + (e?.message ?? String(e)));
   process.exitCode = 1;
 });

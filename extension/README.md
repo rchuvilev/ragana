@@ -1,31 +1,34 @@
-# Chrome-расширение
+# The Chrome extension
 
 ```sh
 sh tools/build-extension.sh
 ```
-→ `extension/dist/` (14.9 МБ) → `chrome://extensions` → Режим разработчика
-→ Загрузить распакованное.
+→ `extension/dist/` (14.9 MB) → `chrome://extensions` → Developer mode
+→ Load unpacked.
 
-## Что отличается от веба и APK
+## What differs from the web and the APK
 
-Только `manifest.json` и `sw.js`. Ядро `core/*.mjs`, веб-слой и PDF-парсер
-**копируются теми же файлами**, а не дублируются.
+Only `manifest.json` and `sw.js`. The `core/*.mjs`, the web layer and the
+PDF parser **are copied as the same files**, not duplicated.
 
-## 🔴 MV3 запрещает внешние скрипты
+## 🔴 MV3 forbids external scripts
 
-`import('https://cdn.jsdelivr.net/...')` будет заблокирован CSP, поэтому
-Transformers.js и WASM вкладываются локально. Сборка проверяет, что в
-`app.js` не осталось ни одного внешнего URL.
+`import('https://cdn.jsdelivr.net/...')` will be blocked by the CSP, so
+Transformers.js and the WASM are bundled locally. The build checks that
+not a single external URL is left in `app.js`.
 
-CSP требует `'wasm-unsafe-eval'` — без него onnxruntime не запустится.
+The CSP requires `'wasm-unsafe-eval'` — without it onnxruntime will not
+start.
 
-## Почему вкладка, а не popup
+## Why a tab and not a popup
 
-Popup закрывается при потере фокуса, а индексация идёт минутами. Service
-worker в MV3 тоже выгружается через ~30 с простоя, поэтому вся работа —
-на странице `app.html`. IndexedDB общая, состояние не теряется.
+A popup closes when it loses focus, while indexing runs for minutes. An
+MV3 service worker is also evicted after ~30 s of idling, so all the
+work happens on the `app.html` page. IndexedDB is shared, so no state is
+lost.
 
-## Размер
+## Size
 
-Из `onnxruntime-web` берётся только `ort-wasm-simd-threaded.wasm`
-(13.6 МБ). Варианты jsep/jspi/asyncify (+69 МБ) на телефоне не нужны.
+Only `ort-wasm-simd-threaded.wasm` (13.6 MB) is taken from
+`onnxruntime-web`. The jsep/jspi/asyncify variants (+69 MB) are not
+needed on a phone.

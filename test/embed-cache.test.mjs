@@ -17,7 +17,7 @@ const stores = [
 ];
 
 for (const [name, make] of stores) {
-  test(`[${name}] промах, затем попадание`, async () => {
+  test(`[${name}] a miss, then a hit`, async () => {
     const c = new EmbedCache(await make(), 'e5', 4);
     assert.equal(await c.get('текст'), null);
     await c.put('текст', vec(1));
@@ -26,9 +26,9 @@ for (const [name, make] of stores) {
     assert.deepEqual(Array.from(got), Array.from(vec(1)));
   });
 
-  test(`[${name}] 🔴 смена модели ИНВАЛИДИРУЕТ кэш`, async () => {
-    // Иначе векторы из разных пространств попали бы в один индекс и
-    // ТИХО сломали ранжирование — отказ был бы незаметным.
+  test(`[${name}] 🔴 changing the model INVALIDATES the cache`, async () => {
+    // Otherwise vectors from different spaces would land in one index
+    // and break ranking SILENTLY — the failure would go unnoticed.
     const kv = await make();
     const a = new EmbedCache(kv, 'e5-small', 4);
     await a.put('текст', vec(1));
@@ -38,7 +38,7 @@ for (const [name, make] of stores) {
     assert.equal(await b.get('текст'), null);
   });
 
-  test(`[${name}] смена размерности тоже инвалидирует`, async () => {
+  test(`[${name}] changing the dimensionality invalidates it too`, async () => {
     const kv = await make();
     const a = new EmbedCache(kv, 'e5', 4);
     await a.put('текст', vec(1));
@@ -46,7 +46,7 @@ for (const [name, make] of stores) {
     assert.equal(await b.get('текст'), null);
   });
 
-  test(`[${name}] данные переживают пересоздание`, async () => {
+  test(`[${name}] the data survives a recreation`, async () => {
     const kv = await make();
     const a = new EmbedCache(kv, 'e5', 4);
     await a.put('устойчивый', vec(7));
@@ -57,7 +57,7 @@ for (const [name, make] of stores) {
     assert.deepEqual(Array.from(got), Array.from(vec(7)));
   });
 
-  test(`[${name}] статистика считает попадания`, async () => {
+  test(`[${name}] the statistics count the hits`, async () => {
     const c = new EmbedCache(await make(), 'e5', 4);
     await c.get('нет');
     await c.put('есть', vec(1));
@@ -69,25 +69,25 @@ for (const [name, make] of stores) {
     assert.ok(Math.abs(s.hitRate - 2 / 3) < 1e-6);
   });
 
-  test(`[${name}] prune вытесняет наименее используемые`, async () => {
+  test(`[${name}] prune evicts the least used entries`, async () => {
     const c = new EmbedCache(await make(), 'e5', 4);
     for (let i = 0; i < 10; i++) await c.put(`t${i}`, vec(i));
     await c.get('t5'); await c.get('t5'); await c.get('t7');
 
     const removed = await c.prune(3);
     assert.equal(removed, 7);
-    // Часто используемый обязан уцелеть
-    assert.ok(await c.get('t5'), 't5 вытеснен, хотя использовался чаще всех');
+    // The frequently used one has to survive
+    assert.ok(await c.get('t5'), 't5 was evicted even though it was used the most');
   });
 
-  test(`[${name}] prune не трогает, пока лимит не достигнут`, async () => {
+  test(`[${name}] prune does nothing while the limit is not reached`, async () => {
     const c = new EmbedCache(await make(), 'e5', 4);
     await c.put('a', vec(1));
     assert.equal(await c.prune(100), 0);
     assert.ok(await c.get('a'));
   });
 
-  test(`[${name}] 🟢 withEmbedCache зовёт модель ТОЛЬКО для промахов`, async () => {
+  test(`[${name}] 🟢 withEmbedCache calls the model ONLY for misses`, async () => {
     const c = new EmbedCache(await make(), 'e5', 4);
     /** @type {string[][]} */
     const seen = [];
@@ -104,16 +104,16 @@ for (const [name, make] of stores) {
     await w.embed(['a', 'b']);
     assert.deepEqual(seen[0], ['a', 'b']);
 
-    // Оба известны — модель не должна вызываться вовсе
+    // Both are known — the model must not be called at all
     await w.embed(['a', 'b']);
-    assert.equal(seen.length, 1, 'модель вызвана на известных текстах');
+    assert.equal(seen.length, 1, 'the model was called on known texts');
 
-    // Смешанный: модель получает ТОЛЬКО новое, пачка остаётся плотной
+    // Mixed: the model gets ONLY what is new, the batch stays dense
     await w.embed(['a', 'c', 'b', 'd']);
     assert.deepEqual(seen[1], ['c', 'd']);
   });
 
-  test(`[${name}] 🟢 withEmbedCache сохраняет ПОРЯДОК`, async () => {
+  test(`[${name}] 🟢 withEmbedCache preserves the ORDER`, async () => {
     const c = new EmbedCache(await make(), 'e5', 4);
     const base = {
       dim: 4,
@@ -128,13 +128,13 @@ for (const [name, make] of stores) {
     assert.deepEqual(out.map((v) => v[0]), [97, 98, 99]);
   });
 
-  test(`[${name}] пустой вход не падает`, async () => {
+  test(`[${name}] empty input does not crash`, async () => {
     const c = new EmbedCache(await make(), 'e5', 4);
     const w = withEmbedCache({ dim: 4, embed: async () => [] }, c);
     assert.deepEqual(await w.embed([]), []);
   });
 
-  test(`[${name}] clear очищает`, async () => {
+  test(`[${name}] clear wipes it`, async () => {
     const c = new EmbedCache(await make(), 'e5', 4);
     await c.put('a', vec(1));
     await c.clear();
@@ -142,9 +142,9 @@ for (const [name, make] of stores) {
   });
 }
 
-test('🔴 векторы не путаются между текстами', async () => {
-  // Коллизия ключей дала бы чужой вектор — отказ, который проявился бы
-  // как необъяснимо плохое ранжирование.
+test('🔴 the vectors do not get mixed up between texts', async () => {
+  // A key collision would hand back somebody else's vector — a failure
+  // that would show up as inexplicably bad ranking.
   const c = new EmbedCache(memoryKv(), 'e5', 4);
   await c.put('первый', vec(1));
   await c.put('второй', vec(9));

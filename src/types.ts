@@ -1,23 +1,23 @@
-// Общие типы Bun-слоя.
+// Shared types of the Bun layer.
 //
-// Фрагмент несёт КООРДИНАТУ в оригинале (страница либо таймкод) —
-// без неё цитата не указывает, куда смотреть, и теряет смысл.
+// A chunk carries a COORDINATE into the original (page or timecode) —
+// without it a citation does not say where to look, and loses its point.
 
 export interface Chunk {
   id: string;
-  /** Путь относительно knowledgebase. */
+  /** Path relative to knowledgebase. */
   path: string;
   ord: number;
   text: string;
-  /** Смещения в MD-расшифровке. */
+  /** Offsets into the MD transcript. */
   start: number;
   end: number;
-  /** Страница — для PDF и изображений. */
+  /** Page — for PDFs and images. */
   page?: number;
-  /** Таймкод — для аудио и видео. */
+  /** Timecode — for audio and video. */
   startSec?: number;
   endSec?: number;
-  /** Готовая подпись: «с. 3» либо «01:05–01:30». */
+  /** Ready-made label: "p. 3" or "01:05-01:30". */
   label?: string;
 }
 
@@ -44,6 +44,6 @@ export interface Progress {
   total: number;
   file?: string;
   note?: string;
-  /** Оценка оставшегося времени в секундах. */
+  /** Estimated time remaining, in seconds. */
   etaSec?: number;
 }

@@ -1,18 +1,18 @@
-// Проверка, что рабочая копия подготовлена.
+// Checking that the working copy is prepared.
 //
-// ЗАЧЕМ ЭТО В САМОЙ ПРОГРАММЕ, А НЕ ТОЛЬКО В README. models/ и vendor/ в
-// репозитории не лежат (388 МБ, причём три файла перешагивают жёсткий
-// лимит GitHub в 100 МБ), а src/assets.ts вшивает их СТАТИЧЕСКИМ
-// импортом `with { type: 'file' }`. На свежем клоне это давало
+// WHY THIS LIVES IN THE PROGRAM AND NOT ONLY IN THE README. models/ and
+// vendor/ are not in the repository (388 MB, and three of the files step
+// over GitHub's hard 100 MB limit), while src/assets.ts embeds them with
+// a STATIC `with { type: 'file' }` import. On a fresh clone that gave
 //
-//   ошибка: Cannot find module '../models/.../model_quantized.onnx'
-//           from '/.../src/assets.ts'
+//   error: Cannot find module '../models/.../model_quantized.onnx'
+//          from '/.../src/assets.ts'
 //
-// то есть сообщение про модуль там, где причина — неподготовленное
-// окружение. Падало на любой команде, включая --index из TUI.
+// that is, a message about a module where the cause was an unprepared
+// environment. It broke every command, including --index from the TUI.
 //
-// В СОБРАННОМ БИНАРЕ проверка не делается и не нужна: файлы уже внутри,
-// а tools/ рядом нет.
+// IN THE COMPILED BINARY no check is made and none is needed: the files
+// are already inside, and there is no tools/ next to it.
 
 import { join } from 'node:path';
 import { C } from './colors.ts';
@@ -20,77 +20,79 @@ import { C } from './colors.ts';
 const ROOT = new URL('..', import.meta.url).pathname;
 
 /**
- * Вшиваемые ресурсы — ОДИН список, как TOOLS в src/tools.ts.
+ * Embedded resources — ONE list, like TOOLS in src/tools.ts.
  *
- * Отсюда берутся и проверка подготовки, и показ в --status с TUI. Две
- * копии разошлись бы, и человек увидел бы «всё на месте» при нехватке.
+ * Both the readiness check and the --status / TUI display come from
+ * here. Two copies would drift apart, and a person would see "all
+ * present" while something was missing.
  */
 export interface Asset {
   name: string;
   purpose: string;
-  /** Файл, по наличию которого видно, что ресурс готов. */
+  /** The file whose presence shows the resource is ready. */
   marker: string;
 }
 
 export const ASSETS: readonly Asset[] = [
   {
     name: 'multilingual-e5-small',
-    purpose: 'смысловой поиск, 113 МБ',
+    purpose: 'semantic search, 113 MB',
     marker: 'models/multilingual-e5-small/onnx/model_quantized.onnx',
   },
   {
     name: 'florence-2-base',
-    purpose: 'описание картинок, 275 МБ',
+    purpose: 'image descriptions, 275 MB',
     marker: 'models/florence-2-base/onnx/vision_encoder_quantized.onnx',
   },
   {
     name: 'onnxruntime',
-    purpose: 'исполнение моделей (WASM)',
+    purpose: 'running the models (WASM)',
     marker: 'vendor/ort-common.mjs',
   },
   {
     name: '@huggingface/transformers',
-    purpose: 'загрузка и запуск моделей',
+    purpose: 'loading and running the models',
     marker: 'node_modules/@huggingface/transformers/package.json',
   },
 ];
 
-/** Модель, которой нет ни в бинаре, ни в setup: тянется по сети. */
+/** The model that is neither embedded nor installed by setup: it comes over the network. */
 export const REMOTE_MODEL = {
   name: 'whisper-tiny|base|small',
-  purpose: 'расшифровка речи (--media)',
-  note: 'скачивается с CDN при первом запуске',
+  purpose: 'speech transcription (--media)',
+  note: 'downloaded from a CDN on first use',
 };
 
-/** Запуск из исходников: интерпретатор bun, а не собранный бинарь. */
+/** Running from sources: the bun interpreter, not a compiled binary. */
 export function isDevRun(): boolean {
   return /[\\/]bun(\.exe)?$/.test(process.execPath);
 }
 
 export interface AssetInfo extends Asset {
   ok: boolean;
-  /** Откуда ресурс берётся при этом запуске. */
-  where: 'бинарь' | 'диск' | 'нет';
+  /** Where the resource comes from on this run. */
+  where: 'binary' | 'disk' | 'missing';
 }
 
 /**
- * Состояние ресурсов.
+ * State of the resources.
  *
- * 🔴 В СОБРАННОМ БИНАРЕ ПРОВЕРЯТЬ НЕЧЕГО: модели вшиты через
- * `import … with { type: 'file' }`, файлов рядом нет, и поиск их на диске
- * дал бы ложное «НЕТ» при полностью рабочей программе. Поэтому там
- * сразу «вшито», а проверка по меткам — только для запуска из исходников.
+ * 🔴 IN A COMPILED BINARY THERE IS NOTHING TO CHECK: the models are
+ * embedded via `import … with { type: 'file' }`, no files sit next to
+ * it, and looking for them on disk would give a false "MISSING" for a
+ * perfectly working program. So there the answer is "binary" right
+ * away, and the marker check applies only to runs from sources.
  */
 export async function assetStatus(root = ROOT): Promise<AssetInfo[]> {
   const dev = isDevRun();
   const out: AssetInfo[] = [];
   for (const a of ASSETS) {
     if (!dev) {
-      out.push({ ...a, ok: true, where: 'бинарь' });
+      out.push({ ...a, ok: true, where: 'binary' });
       continue;
     }
     const ok = await Bun.file(join(root, a.marker)).exists();
-    out.push({ ...a, ok, where: ok ? 'диск' : 'нет' });
+    out.push({ ...a, ok, where: ok ? 'disk' : 'missing' });
   }
   return out;
 }
@@ -104,14 +106,14 @@ export async function missingAssets(root = ROOT): Promise<string[]> {
 }
 
 /**
- * Готовит окружение, если оно не готово. Идемпотентна и дёшева:
- * в подготовленном дереве это четыре обращения к файлам.
+ * Prepares the environment when it is not ready. Idempotent and cheap:
+ * in a prepared tree this is four file lookups.
  *
- * Запускается именно `npm run setup`, а не отдельные скрипты: так
- * существует один способ подготовки, и расхождение между тем, что
- * написано в README, и тем, что делает программа, невозможно.
+ * It runs exactly `npm run setup`, not the individual scripts: that way
+ * there is one way to prepare, and a mismatch between what the README
+ * says and what the program does is impossible.
  *
- * @returns true, если что-то пришлось доустанавливать
+ * @returns true when something had to be installed
  */
 export async function ensureAssets(): Promise<boolean> {
   if (!isDevRun()) return false;
@@ -119,26 +121,26 @@ export async function ensureAssets(): Promise<boolean> {
   const missing = await missingAssets();
   if (missing.length === 0) return false;
 
-  console.log(C.y('окружение не подготовлено, не хватает:'));
+  console.log(C.y('environment is not prepared, missing:'));
   for (const m of missing) console.log(C.dim(`  ${m}`));
-  console.log(C.b('npm run setup') + C.dim(' — до 388 МБ, один раз'));
+  console.log(C.b('npm run setup') + C.dim(' — up to 388 MB, once'));
   console.log();
 
   const proc = Bun.spawn(['npm', 'run', 'setup'], {
     cwd: ROOT, stdout: 'inherit', stderr: 'inherit',
   });
   if ((await proc.exited) !== 0) {
-    throw new Error('подготовка не удалась — запустите `npm run setup` вручную');
+    throw new Error('preparation failed — run `npm run setup` by hand');
   }
 
-  // Успешный код возврата ещё не значит, что файлы на месте: скрипт мог
-  // пропустить часть работы. Проверяем по тем же меткам.
+  // A successful exit code does not yet mean the files are there: the
+  // script could have skipped part of the work. Check the same markers.
   const left = await missingAssets();
   if (left.length > 0) {
-    throw new Error(`после подготовки всё ещё нет: ${left.join(', ')}`);
+    throw new Error(`still missing after preparation: ${left.join(', ')}`);
   }
 
-  console.log(C.g('окружение готово'));
+  console.log(C.g('environment is ready'));
   console.log();
   return true;
 }

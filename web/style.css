@@ -43,8 +43,8 @@ body {
 
 .bar-actions { display: flex; gap: 6px; }
 
-/* Кнопки-иконки: одинаковый квадрат, чтобы ряд не прыгал при разной
-   ширине символов */
+/* Icon buttons: an identical square so the row does not jump when the
+   glyph widths differ */
 .icon-btn {
   width: 38px; height: 38px;
   padding: 0;
@@ -159,8 +159,8 @@ select {
 }
 .toast.err { background: #40232a; color: #ffc9c9; }
 
-/* Многострочное поле запроса: вопрос бывает длинным, и в однострочном
-   input его не видно целиком. */
+/* A multi-line query field: a question can be long, and a one-line
+   input does not show it whole. */
 .prompt {
   font: inherit;
   width: 100%;

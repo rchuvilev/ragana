@@ -8,14 +8,14 @@ globalThis.IDBKeyRange = KR;
 
 /** @param {Cooc} c */
 async function fill(c) {
-  // «ипотека» устойчиво соседствует со «ставка» и «погашение»
+  // "ипотека" (mortgage) consistently neighbours "ставка" and "погашение"
   for (let i = 0; i < 5; i++) {
     c.add('Ипотека оформляется по ставке банка с досрочным погашением');
   }
   for (let i = 0; i < 4; i++) {
     c.add('Ставка по ипотеке фиксируется договором погашения');
   }
-  // «гарантия» живёт в своём контексте
+  // "гарантия" (warranty) lives in its own context
   for (let i = 0; i < 4; i++) {
     c.add('Гарантия распространяется на ремонт оборудования поставщиком');
   }
@@ -23,8 +23,9 @@ async function fill(c) {
 }
 
 /**
- * Прогон по ОБЕИМ реализациям хранилища: иначе расхождение контракта
- * всплыло бы только в браузере, где отлаживать дороже всего.
+ * A run over BOTH storage implementations: otherwise a divergence in
+ * the contract would only surface in the browser, where debugging costs
+ * the most.
  * @type {Array<[string, () => Promise<import('../core/kv.mjs').KvStore>]>}
  */
 const stores = [
@@ -33,15 +34,15 @@ const stores = [
 ];
 
 for (const [name, make] of stores) {
-  test(`[${name}] словарь наполняется`, async () => {
+  test(`[${name}] the vocabulary fills up`, async () => {
     const c = new Cooc(await make());
     await fill(c);
     const s = await c.stats();
-    assert.ok(s.terms > 5, `терминов ${s.terms}`);
-    assert.ok(s.pairs > 10, `пар ${s.pairs}`);
+    assert.ok(s.terms > 5, `terms ${s.terms}`);
+    assert.ok(s.pairs > 10, `pairs ${s.pairs}`);
   });
 
-  test(`[${name}] 🟢 находит связанные термины`, async () => {
+  test(`[${name}] 🟢 it finds related terms`, async () => {
     const c = new Cooc(await make());
     await fill(c);
     const rel = (await c.related('ипотека', 10)).map((r) => r.term);
@@ -49,51 +50,51 @@ for (const [name, make] of stores) {
     assert.ok(rel.some((t) => t.startsWith('погаш')), `погашение: ${rel}`);
   });
 
-  test(`[${name}] 🔴 НЕ связывает термины из разных контекстов`, async () => {
-    // Без контроля словарь, возвращающий всё подряд, выглядел бы рабочим
+  test(`[${name}] 🔴 it does NOT link terms from different contexts`, async () => {
+    // Without the control a vocabulary returning everything would look like it works
     const c = new Cooc(await make());
     await fill(c);
     const rel = (await c.related('ипотека', 20)).map((r) => r.term);
-    assert.ok(!rel.some((t) => t.startsWith('гарант')), 'гарантия не связана');
-    assert.ok(!rel.some((t) => t.startsWith('оборудован')), 'оборудование не связано');
+    assert.ok(!rel.some((t) => t.startsWith('гарант')), 'the warranty is not linked');
+    assert.ok(!rel.some((t) => t.startsWith('оборудован')), 'the equipment is not linked');
   });
 
-  test(`[${name}] редкий термин не даёт связей`, async () => {
+  test(`[${name}] a rare term yields no links`, async () => {
     const c = new Cooc(await make());
     c.add('Уникальное словосочетание встречается однажды');
     await c.flush();
     assert.deepEqual(await c.related('уникальное'), []);
   });
 
-  test(`[${name}] неизвестный термин — пусто`, async () => {
+  test(`[${name}] an unknown term gives nothing`, async () => {
     const c = new Cooc(await make());
     await fill(c);
     assert.deepEqual(await c.related('квазимодо'), []);
     assert.deepEqual(await c.expand('квазимодо кракозябра'), []);
   });
 
-  test(`[${name}] expand не дублирует присутствующее`, async () => {
+  test(`[${name}] expand does not duplicate what is already there`, async () => {
     const c = new Cooc(await make());
     await fill(c);
     const added = await c.expand('ипотека ставка');
     assert.ok(!added.some((t) => t.startsWith('ставк')), 'ставка не продублирована');
   });
 
-  test(`[${name}] expand соблюдает предел`, async () => {
+  test(`[${name}] expand respects the limit`, async () => {
     const c = new Cooc(await make());
     await fill(c);
     const added = await c.expand('ипотека ставка погашение', 2, 3);
-    assert.ok(added.length <= 3, `получено ${added.length}`);
+    assert.ok(added.length <= 3, `got ${added.length}`);
   });
 
-  test(`[${name}] стоп-слова игнорируются`, async () => {
+  test(`[${name}] stop words are ignored`, async () => {
     const c = new Cooc(await make());
     for (let i = 0; i < 5; i++) c.add('и в на с по не а о от за для при');
     await c.flush();
     assert.equal((await c.stats()).pairs, 0);
   });
 
-  test(`[${name}] clear очищает`, async () => {
+  test(`[${name}] clear wipes it`, async () => {
     const c = new Cooc(await make());
     await fill(c);
     assert.ok((await c.stats()).terms > 0);
@@ -101,18 +102,18 @@ for (const [name, make] of stores) {
     assert.deepEqual(await c.stats(), { terms: 0, pairs: 0 });
   });
 
-  test(`[${name}] накопление суммируется между сбросами`, async () => {
+  test(`[${name}] accumulation adds up between flushes`, async () => {
     const c = new Cooc(await make());
     c.add('Ипотека со ставкой банка');
     await c.flush();
     const first = (await c.stats()).pairs;
     c.add('Ипотека со ставкой банка');
     await c.flush();
-    // Пары те же, значения должны вырасти, а количество ключей — нет
-    assert.equal((await c.stats()).pairs, first, 'ключи не размножились');
+    // The pairs are the same, the values must grow while the key count must not
+    assert.equal((await c.stats()).pairs, first, 'the keys did not multiply');
   });
 
-  test(`[${name}] пустой текст не ломает`, async () => {
+  test(`[${name}] empty text does not break it`, async () => {
     const c = new Cooc(await make());
     c.add('');
     c.add('одно');
@@ -121,7 +122,7 @@ for (const [name, make] of stores) {
   });
 }
 
-test('🟢 данные переживают пересоздание объекта на том же хранилище', async () => {
+test('🟢 the data survives recreating the object over the same storage', async () => {
   const kv = memoryKv();
   const a = new Cooc(kv);
   await fill(a);

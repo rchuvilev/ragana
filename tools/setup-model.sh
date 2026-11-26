@@ -1,56 +1,58 @@
 #!/bin/sh
-# Качает модели в models/ и готовит Transformers.js к запуску.
+# Downloads the models into models/ and prepares Transformers.js to run.
 #
-# ПОЧЕМУ МОДЕЛЕЙ НЕТ В РЕПОЗИТОРИИ: 388 МБ двоичных блобов, причём три
-# файла (113, 98 и 94 МБ) перешагивают жёсткий лимит GitHub в 100 МБ на
-# файл — такой коммит просто не уйдёт. Git LFS перенёс бы ту же стоимость
-# в другое место: каждый клон всё равно весил бы 400 МБ ради файлов,
-# которые не меняются никогда.
+# WHY THE MODELS ARE NOT IN THE REPOSITORY: 388 MB of binary blobs, and
+# three of the files (113, 98 and 94 MB) step over GitHub's hard 100 MB
+# per-file limit — such a commit simply will not go through. Git LFS
+# would move the same cost elsewhere: every clone would still weigh
+# 400 MB for files that never change.
 #
-# Берутся квантованные варианты: e5 — 113 МБ против 449 МБ fp32, на
-# телефоне это разница между «работает» и «не влезает».
+# The quantized variants are taken: e5 is 113 MB against 449 MB for
+# fp32, which on a phone is the difference between "it runs" and "it
+# does not fit".
 set -e
 
 DIR="${1:-models}"
 
-# Качает файлы одной модели. Уже скачанное не перекачивает: прерванный
-# набор докачивается повторным запуском.
-#   grab <репозиторий HF> <папка в models/> <файл>...
+# Downloads the files of one model. What is already there is not
+# re-downloaded: an interrupted set is completed by running it again.
+#   grab <HF repository> <folder in models/> <file>...
 grab() {
   repo="$1"; sub="$2"; shift 2
   base="https://huggingface.co/$repo/resolve/main"
   for f in "$@"; do
     out="$DIR/$sub/$f"
     if [ -s "$out" ]; then
-      echo "  есть: $f"
+      echo "  present: $f"
       continue
     fi
     mkdir -p "$(dirname "$out")"
-    echo "  качаю: $f"
-    curl -fsSL "$base/$f" -o "$out" || { echo "НЕ СКАЧАЛОСЬ: $f"; exit 1; }
-    # HuggingFace отдаёт html-страницу вместо файла при части ошибок, и
-    # такой «файл модели» падает потом невнятно — на загрузке весов, а не
-    # на скачивании. Поэтому проверка сразу, и битое удаляется: иначе
-    # повторный запуск увидит непустой файл и пропустит его.
+    echo "  downloading: $f"
+    curl -fsSL "$base/$f" -o "$out" || { echo "DOWNLOAD FAILED: $f"; exit 1; }
+    # On some errors HuggingFace returns an html page instead of the
+    # file, and such a "model file" fails obscurely later — while
+    # loading the weights, not while downloading. Hence the check right
+    # away, and anything broken is deleted: otherwise a repeat run would
+    # see a non-empty file and skip it.
     #
-    # 🔴 Порога «меньше килобайта» здесь мало: config.json у e5 весит
-    # 658 Б, generation_config.json у Florence — 297 Б, и такая проверка
-    # заваливала setup на совершенно исправном файле. Размер
-    # спрашивается только с весов.
+    # 🔴 A "smaller than a kilobyte" threshold is not enough here: e5's
+    # config.json weighs 658 B and Florence's generation_config.json
+    # 297 B, and such a check failed setup on a perfectly fine file.
+    # Only the weights are asked about their size.
     bad=''
-    [ "$(head -c 1 "$out")" = '<' ] && bad='html вместо файла'
+    [ "$(head -c 1 "$out")" = '<' ] && bad='html instead of a file'
     case "$f" in
-      *.onnx) [ "$(wc -c < "$out")" -lt 1000000 ] && bad='весa меньше мегабайта' ;;
+      *.onnx) [ "$(wc -c < "$out")" -lt 1000000 ] && bad='weights under a megabyte' ;;
     esac
     if [ -n "$bad" ]; then
       rm -f "$out"
-      echo "ИСПОРЧЕН ($bad), удалён: $f"
+      echo "BROKEN ($bad), deleted: $f"
       exit 1
     fi
   done
 }
 
-echo "multilingual-e5-small (113 МБ) — эмбеддинги"
+echo "multilingual-e5-small (113 MB) — embeddings"
 grab Xenova/multilingual-e5-small multilingual-e5-small \
   config.json \
   tokenizer.json \
@@ -59,11 +61,11 @@ grab Xenova/multilingual-e5-small multilingual-e5-small \
   onnx/model_quantized.onnx
 
 echo
-# 🔴 Florence-2 нужен ДАЖЕ БЕЗ `--ocr florence`: src/assets.ts вшивает его
-# статическим импортом `with { type: 'file' }`, поэтому без этих файлов не
-# запускается ничего — ни --index, ни --search. Отсюда «Cannot find module
-# ...onnx from src/assets.ts» на чистом клоне.
-echo "Florence-2-base (275 МБ) — описание изображений"
+# 🔴 Florence-2 is needed EVEN WITHOUT `--ocr florence`: src/assets.ts
+# embeds it with a static `with { type: 'file' }` import, so without
+# these files nothing runs at all — neither --index nor --search. Hence
+# "Cannot find module ...onnx from src/assets.ts" on a fresh clone.
+echo "Florence-2-base (275 MB) — image descriptions"
 grab onnx-community/Florence-2-base florence-2-base \
   config.json \
   generation_config.json \
@@ -76,12 +78,12 @@ grab onnx-community/Florence-2-base florence-2-base \
   onnx/embed_tokens_quantized.onnx
 
 echo
-echo "--- убираем native onnxruntime-node"
+echo "--- removing the native onnxruntime-node"
 # Error relocating libonnxruntime.so.1: __getauxval: symbol not found
-# это glibc-символ, а там musl. Используется web-сборка (см.
-# src/runtime.ts), поэтому папку надо просто убрать.
-rm -rf node_modules/onnxruntime-node && echo "убран" || echo "уже нет"
+# that is a glibc symbol, and there it is musl. The web build is used
+# (see src/runtime.ts), so the directory simply has to be removed.
+rm -rf node_modules/onnxruntime-node && echo "removed" || echo "already gone"
 
 echo
-echo "итог:"
+echo "result:"
 du -sh "$DIR"/* 2>/dev/null

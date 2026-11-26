@@ -1,10 +1,11 @@
 #!/bin/sh
-# Доказывает, что бинарь самодостаточен.
+# Proves that the binary is self-contained.
 #
-# 🔴 ЗАПУСК ПРИ НАЛИЧИИ node_modules НИЧЕГО НЕ ДОКАЗЫВАЕТ: резолвер
-# находит пакеты на диске, и внешние зависимости остаются невидимыми.
-# Два дефекта из пяти обнаружились только после убирания каталогов.
-# Поэтому проверка именно такая: прячем всё и смотрим, работает ли.
+# 🔴 RUNNING IT WITH node_modules PRESENT PROVES NOTHING: the resolver
+# finds the packages on disk, and the external dependencies stay
+# invisible. Two defects out of five showed up only after the
+# directories were taken away. Hence this exact check: we hide
+# everything and see whether it still works.
 set -e
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,7 +13,7 @@ BIN="${1:-$ROOT/dist/ragana}"
 WORK="/tmp/ragana-verify-$$"
 HIDDEN="/tmp/ragana-hidden-$$"
 
-[ -x "$BIN" ] || { echo "нет исполняемого файла: $BIN"; exit 1; }
+[ -x "$BIN" ] || { echo "no executable: $BIN"; exit 1; }
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 ok()  { printf '\033[32m  ✓ %s\033[0m\n' "$*"; }
@@ -27,70 +28,70 @@ trap cleanup EXIT INT TERM
 
 mkdir -p "$HIDDEN" "$WORK"
 
-say "прячем зависимости"
+say "hiding the dependencies"
 [ -d "$ROOT/models" ] && mv "$ROOT/models" "$HIDDEN/models"
 [ -d "$ROOT/node_modules" ] && mv "$ROOT/node_modules" "$HIDDEN/node_modules"
 rm -rf "${TMPDIR:-/tmp}/ragana-lib" "${TMPDIR:-/tmp}/ragana-ort"
-# Снимаем подсказку на каталог разработки, иначе проверка нечестная
+# Remove the hint pointing at the development directory, otherwise the check is dishonest
 unset RAGANA_LIB_ROOT
 export RAGANA_HOME="$WORK"
-ok "models/ и node_modules/ убраны, кэши очищены"
+ok "models/ and node_modules/ taken away, caches cleared"
 
 FAILED=0
 
-say "1. создание рабочего места"
+say "1. creating the workspace"
 if "$BIN" --status > /dev/null 2>&1; then
-  [ -f "$WORK/ragana/knowledgebase.json" ] && ok "раскладка создана" \
-    || { bad "нет knowledgebase.json"; FAILED=1; }
+  [ -f "$WORK/ragana/knowledgebase.json" ] && ok "the layout was created" \
+    || { bad "no knowledgebase.json"; FAILED=1; }
 else
-  bad "--status не отработал"
-  # Дальше идти бессмысленно: без рабочего места остальные проверки
-  # падают с 'nonexistent directory' и маскируют настоящую причину.
-  printf '\033[31mПРОВЕРКА НЕ ПРОЙДЕНА: бинарь не запускается\033[0m\n'
+  bad "--status did not work"
+  # Going further is pointless: without a workspace the remaining
+  # checks fail with 'nonexistent directory' and mask the real cause.
+  printf '\033[31mCHECK FAILED: the binary does not start\033[0m\n'
   exit 1
 fi
 
-say "2. индексация (задействует модель целиком)"
+say "2. indexing (exercises the whole model)"
 printf 'Франшиза составляет 300 евро за каждый страховой случай.\n' \
-  > "$WORK/ragana/knowledgebase/проверка.txt"
+  > "$WORK/ragana/knowledgebase/check.txt"
 if "$BIN" --index --quiet > "$WORK/index.log" 2>&1; then
-  # Ожидаем 2 файла: наш проверочный + ПРОЧТИ-МЕНЯ.md, который кладётся
-  # при создании рабочего места. Жёсткая проверка на «новых 1» падала
-  # именно поэтому — ошибка была в тесте, не в коде.
-  grep -qE 'новых [0-9]+' "$WORK/index.log" && ok "файлы проиндексированы: $(grep -oE 'новых [0-9]+' "$WORK/index.log")" \
-    || { bad "индексация без результата"; cat "$WORK/index.log"; FAILED=1; }
+  # We expect 2 files: our check file plus the README.md that is placed
+  # when the workspace is created. A strict check for "new 1" failed for
+  # exactly that reason — the bug was in the test, not in the code.
+  grep -qE 'new [0-9]+' "$WORK/index.log" && ok "files indexed: $(grep -oE 'new [0-9]+' "$WORK/index.log")" \
+    || { bad "indexing produced nothing"; cat "$WORK/index.log"; FAILED=1; }
 else
-  bad "--index упал"; tail -3 "$WORK/index.log"; FAILED=1
+  bad "--index crashed"; tail -3 "$WORK/index.log"; FAILED=1
 fi
 
-say "3. поиск"
+say "3. search"
 if "$BIN" --search "какая франшиза" --json > "$WORK/search.json" 2>&1; then
   if grep -q '300 евро' "$WORK/search.json"; then
-    ok "цитата найдена"
+    ok "citation found"
   else
-    bad "цитата не найдена"; head -20 "$WORK/search.json"; FAILED=1
+    bad "citation not found"; head -20 "$WORK/search.json"; FAILED=1
   fi
 else
-  bad "--search упал"; tail -3 "$WORK/search.json"; FAILED=1
+  bad "--search crashed"; tail -3 "$WORK/search.json"; FAILED=1
 fi
 
-say "4. история поиска"
+say "4. the search history"
 COUNT=$(ls "$WORK/ragana/searches" 2>/dev/null | wc -l)
-[ "$COUNT" -ge 1 ] && ok "записей истории: $COUNT" \
-  || { bad "история не пишется"; FAILED=1; }
+[ "$COUNT" -ge 1 ] && ok "history records: $COUNT" \
+  || { bad "the history is not written"; FAILED=1; }
 
-say "5. неизвестный флаг отвергается (а не уходит в TUI)"
-if "$BIN" --несуществующий > "$WORK/bad.log" 2>&1; then
-  bad "неизвестный флаг принят"; FAILED=1
+say "5. an unknown flag is rejected (instead of falling through to the TUI)"
+if "$BIN" --nonexistent > "$WORK/bad.log" 2>&1; then
+  bad "the unknown flag was accepted"; FAILED=1
 else
-  grep -q 'неизвестные флаги' "$WORK/bad.log" && ok "отказ с подсказкой" \
-    || { bad "неожиданная ошибка"; cat "$WORK/bad.log"; FAILED=1; }
+  grep -q 'unknown flags' "$WORK/bad.log" && ok "refused with a hint" \
+    || { bad "an unexpected error"; cat "$WORK/bad.log"; FAILED=1; }
 fi
 
 echo
 if [ "$FAILED" = 0 ]; then
-  printf '\033[32mБИНАРЬ САМОДОСТАТОЧЕН\033[0m\n'
+  printf '\033[32mTHE BINARY IS SELF-CONTAINED\033[0m\n'
 else
-  printf '\033[31mПРОВЕРКА НЕ ПРОЙДЕНА\033[0m\n'
+  printf '\033[31mCHECK FAILED\033[0m\n'
   exit 1
 fi

@@ -1,13 +1,15 @@
-// Кэш эмбеддингов — версия для ядра, поверх контракта KvStore.
+// The embedding cache — the core version, on top of the KvStore
+// contract.
 //
-// Та же логика, что в src/cache.ts, но без bun:sqlite — работает и в
-// браузере. Идея заимствована у Strata (docs/HOW_IT_WORKS.md): держать
-// «горячее» в быстром хранилище вместо повторного вычисления.
+// The same logic as in src/cache.ts, but without bun:sqlite — it works
+// in the browser too. The idea is borrowed from Strata
+// (docs/HOW_IT_WORKS.md): keep the hot things in fast storage instead
+// of recomputing them.
 //
-// ЗАМЕРЕНО на реальной модели (24 текста, Snapdragon 732G):
-//   холодный кэш  4620 мс  (193 мс/текст)
-//   тёплый кэш      34 мс  (1.4 мс/текст)  = ускорение 136x
-// Для переиндексации, где большинство файлов не менялось, это решающе.
+// MEASURED on the real model (24 texts, Snapdragon 732G):
+//   cold cache  4620 ms  (193 ms per text)
+//   warm cache    34 ms  (1.4 ms per text)  = a 136x speed-up
+// For reindexing, where most files have not changed, this is decisive.
 
 import { packVector, unpackVector, packJson, unpackJson } from './kv.mjs';
 
@@ -25,8 +27,8 @@ const P_META = 'emb:m:';
 export class EmbedCache {
   /**
    * @param {import('./kv.mjs').KvStore} kv
-   * @param {string} model имя модели
-   * @param {number} dim размерность
+   * @param {string} model the model's name
+   * @param {number} dim dimensionality
    */
   constructor(kv, model, dim) {
     this.kv = kv;
@@ -38,10 +40,11 @@ export class EmbedCache {
   }
 
   /**
-   * Ключ включает ИМЯ МОДЕЛИ и РАЗМЕРНОСТЬ.
+   * The key includes THE MODEL'S NAME and its DIMENSIONALITY.
    *
-   * 🔴 Без этого смена модели дала бы векторы из разных пространств в
-   * одном индексе — ранжирование сломалось бы ТИХО, без единой ошибки.
+   * 🔴 Without that, changing the model would put vectors from
+   * different spaces into one index — ranking would break SILENTLY,
+   * without a single error.
    *
    * @param {string} text
    * @returns {Promise<string>}
@@ -53,8 +56,8 @@ export class EmbedCache {
     const digest = await crypto.subtle.digest('SHA-256', payload);
     const view = new Uint8Array(digest);
     let hex = '';
-    // Первых 16 байт достаточно: 128 бит на корпусе в миллионы текстов
-    // дают вероятность коллизии порядка 10^-20.
+    // The first 16 bytes are enough: 128 bits over a corpus of
+    // millions of texts give a collision probability around 10^-20.
     for (let i = 0; i < 16; i++) hex += (view[i] ?? 0).toString(16).padStart(2, '0');
     return hex;
   }
@@ -71,7 +74,7 @@ export class EmbedCache {
       return null;
     }
     this.hits++;
-    // Счётчик обращений — для вытеснения наименее используемых
+    // A hit counter — for evicting the least used entries
     const metaRaw = await this.kv.get(P_META + key);
     const used = metaRaw ? Number(unpackJson(metaRaw)) : 0;
     await this.kv.set(P_META + key, packJson(used + 1));
@@ -102,7 +105,7 @@ export class EmbedCache {
   }
 
   /**
-   * Вытеснение наименее используемых, чтобы кэш не рос бесконечно.
+   * Evicting the least used entries so the cache does not grow forever.
    * @param {number} [keep]
    * @returns {Promise<number>}
    */
@@ -136,11 +139,11 @@ export class EmbedCache {
 }
 
 /**
- * Оборачивает эмбеддер кэшем.
+ * Wraps an embedder in the cache.
  *
- * Пачка делится на известное и неизвестное; модель получает ТОЛЬКО
- * неизвестное, и батчинг от этого не страдает — пачка из промахов
- * остаётся плотной.
+ * A batch is split into the known and the unknown; the model receives
+ * ONLY the unknown part, and batching does not suffer — the batch of
+ * misses stays dense.
  *
  * @param {{dim: number, embed: (texts: string[]) => Promise<Float32Array[]>}} embedder
  * @param {EmbedCache} cache
@@ -183,8 +186,9 @@ export function withEmbedCache(embedder, cache) {
         }
       }
 
-      // Нулевой вектор вместо дыры: вызывающий не должен разбираться с
-      // null, а нулевое сходство просто не попадёт в выдачу.
+      // A zero vector instead of a hole: the caller should not have to
+      // deal with null, and zero similarity simply never reaches the
+      // results.
       return out.map((v) => v ?? new Float32Array(embedder.dim));
     },
   };
