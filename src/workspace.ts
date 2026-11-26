@@ -143,9 +143,12 @@ export interface KnowledgeBase {
 
 export const DEFAULT_KB: Readonly<KnowledgeBase> = {
   excludeFileRegex: '',
-  // 5 МБ: документ такого размера — уже не документ, а выгрузка. Предел
-  // виден и правится в самом файле, а не зашит в код.
-  excludeFileMoreXMb: 5,
+  // 1.5 МБ: текстовый файл такого размера — уже не документ, а выгрузка.
+  // Ориентир из настоящего архива: styles.txt на 3.7 МБ давал 4292
+  // фрагмента и около сорока минут эмбеддинга, при том что искать в
+  // минифицированном CSS нечего. Предел виден и правится в самом файле,
+  // а не зашит в код.
+  excludeFileMoreXMb: 1.5,
   filesProcessed: {},
 };
 
@@ -362,6 +365,41 @@ export async function addLink(docsDir: string, target: string): Promise<AddedLin
   // На остальных системах параметр игнорируется.
   await symlink(abs, dest, isDir ? 'junction' : 'file');
   return { name, dest, target: abs, isDir, already: false };
+}
+
+export interface DocLink {
+  /** Имя внутри knowledgebase. */
+  name: string;
+  /** Куда ведёт ссылка. */
+  target: string;
+  /** Цели больше нет: папку переименовали или удалили. */
+  broken: boolean;
+}
+
+/**
+ * Ссылки, добавленные через --add.
+ *
+ * Читаются С ДИСКА, а не из knowledgebase.json: записанный путь мог бы
+ * разойтись с действительностью (ссылку удалили руками, цель
+ * переименовали), а readlink врать не умеет. Заодно видно оборванные.
+ */
+export async function listLinks(docsDir: string): Promise<DocLink[]> {
+  let entries: string[];
+  try {
+    entries = await readdir(docsDir);
+  } catch {
+    return [];
+  }
+  const out: DocLink[] = [];
+  for (const name of entries) {
+    const abs = join(docsDir, name);
+    const target = await readlink(abs).catch(() => null);
+    if (target === null) continue;   // обычный файл или папка
+    // stat идёт по ссылке: исключение = цели нет
+    const broken = !(await stat(abs).then(() => true).catch(() => false));
+    out.push({ name, target, broken });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export interface ExcludedFile {

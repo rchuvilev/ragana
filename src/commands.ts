@@ -12,7 +12,7 @@
 import { C } from './colors.ts';
 import { RagStore } from './store.ts';
 import {
-  addLink, writeSearchLog, loadKnowledgeBase, saveKnowledgeBase,
+  addLink, listLinks, writeSearchLog, loadKnowledgeBase, saveKnowledgeBase,
   type Layout,
 } from './workspace.ts';
 import type { Embedder } from './types.ts';
@@ -57,6 +57,10 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
   try {
     const files = store.fileCount();
     const chunks = store.chunkCount();
+    // Куда ведут добавленные папки, по именам внутри knowledgebase не
+    // понять, а путь к оригиналу — это то, что человек ищет в первую
+    // очередь, увидев незнакомое имя в выдаче.
+    const links = await listLinks(layout.docsDir);
 
     if (flags.json) {
       console.log(JSON.stringify({
@@ -64,6 +68,7 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
         docsDir: layout.docsDir,
         files, chunks,
         model: store.getMeta('model'),
+        links,
       }, null, 2));
       return EXIT.ok;
     }
@@ -71,6 +76,21 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
     console.log(`${C.b('папка')}      ${layout.docsDir}`);
     console.log(`${C.b('файлов')}     ${files}`);
     console.log(`${C.b('фрагментов')} ${chunks}`);
+
+    if (links.length > 0) {
+      console.log();
+      console.log(C.b('ссылки'));
+      const width = Math.max(...links.map((l) => l.name.length));
+      for (const l of links) {
+        console.log(
+          `  ${l.name.padEnd(width)}  ${C.dim('->')} ${l.target}`
+          // Оборванная ссылка молча выпадает из индексации, поэтому о ней
+          // надо сказать: иначе файлы «просто перестают находиться».
+          + (l.broken ? `  ${C.r('цели нет')}` : ''),
+        );
+      }
+    }
+
     if (files === 0) {
       console.log(C.y('\nпусто — положите документы и запустите ragana --index'));
     }

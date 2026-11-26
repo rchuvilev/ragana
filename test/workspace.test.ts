@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import {
   layoutOf, ensureWorkspace, loadKnowledgeBase, saveKnowledgeBase,
   diffRegistry, describeDiff, hasWork, searchFileName,
-  writeSearchLog, scanDocs, hashFile, addLink, applyExclusions, DEFAULT_KB,
+  writeSearchLog, scanDocs, hashFile, addLink, listLinks,
+  applyExclusions, DEFAULT_KB,
 } from '../src/workspace.ts';
 import { parseArgs } from '../src/main.ts';
 import { transcriptPath } from '../src/extract.ts';
@@ -32,7 +33,7 @@ test('🟢 первый запуск создаёт всё необходимо�
   // существовании правил можно узнать только из документации.
   expect(await loadKnowledgeBase(layout.registryFile)).toEqual({
     excludeFileRegex: '',
-    excludeFileMoreXMb: 5,
+    excludeFileMoreXMb: 1.5,
     filesProcessed: {},
   });
   await rm(base, { recursive: true, force: true });
@@ -62,7 +63,7 @@ test('повреждённый реестр читается как пустой
   // существовании правил можно узнать только из документации.
   expect(await loadKnowledgeBase(layout.registryFile)).toEqual({
     excludeFileRegex: '',
-    excludeFileMoreXMb: 5,
+    excludeFileMoreXMb: 1.5,
     filesProcessed: {},
   });
   await rm(base, { recursive: true, force: true });
@@ -407,7 +408,7 @@ test('🔴 СТАРЫЙ плоский формат читается как file
   const kb = await loadKnowledgeBase(layout.registryFile);
   expect(kb.filesProcessed).toEqual({ 'договор.pdf': 'HASH1', 'полис.txt': 'HASH2' });
   expect(kb.excludeFileRegex).toBe('');
-  expect(kb.excludeFileMoreXMb).toBe(5);
+  expect(kb.excludeFileMoreXMb).toBe(1.5);
   await rm(base, { recursive: true, force: true });
 });
 
@@ -419,7 +420,7 @@ test('мусор в полях правил подменяется значен�
   }), 'utf8');
   const kb = await loadKnowledgeBase(layout.registryFile);
   expect(kb.excludeFileRegex).toBe('');
-  expect(kb.excludeFileMoreXMb).toBe(5);
+  expect(kb.excludeFileMoreXMb).toBe(1.5);
   expect(kb.filesProcessed).toEqual({ 'a.txt': 'H' });
   await rm(base, { recursive: true, force: true });
 });
@@ -443,4 +444,27 @@ test('отсев: регэксп по пути, предел размера, н�
   const broken = applyExclusions(files, { ...DEFAULT_KB, excludeFileRegex: '([' });
   expect(broken.problem).toMatch(/excludeFileRegex/);
   expect(broken.keep.map((x) => x.rel)).toContain('договор.txt');
+});
+
+test('🟢 --status видит ссылки и отличает оборванные', async () => {
+  const base = tmp();
+  const { layout } = await ensureWorkspace(base);
+  const outside = `${base}-внешняя`;
+  await mkdir(join(outside, 'живая'), { recursive: true });
+  await addLink(layout.docsDir, join(outside, 'живая'));
+  // ссылка на то, чего нет: цель удалили после добавления
+  await symlink(`${outside}/пропавшая`, join(layout.docsDir, 'пропавшая'), 'junction');
+
+  const links = await listLinks(layout.docsDir);
+  expect(links.map((l) => l.name)).toEqual(['живая', 'пропавшая']);
+  expect(links[0]!.target).toBe(join(outside, 'живая'));
+  expect(links[0]!.broken).toBe(false);
+  // Оборванная ссылка молча выпадает из индексации — её надо видеть
+  expect(links[1]!.broken).toBe(true);
+
+  // обычные файлы ссылками не считаются
+  expect(links.some((l) => l.name === 'ПРОЧТИ-МЕНЯ.md')).toBe(false);
+
+  await rm(base, { recursive: true, force: true });
+  await rm(outside, { recursive: true, force: true });
 });
