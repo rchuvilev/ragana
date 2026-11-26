@@ -1,12 +1,14 @@
 import { test, expect } from 'bun:test';
-import { rm, mkdir, writeFile } from 'node:fs/promises';
+import { rm, mkdir, writeFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   layoutOf, ensureWorkspace, loadRegistry, saveRegistry,
   diffRegistry, describeDiff, hasWork, searchFileName,
-  writeSearchLog, scanDocs, hashFile,
+  writeSearchLog, scanDocs, hashFile, addLink,
 } from '../src/workspace.ts';
 import { parseArgs } from '../src/main.ts';
+import { transcriptPath } from '../src/extract.ts';
+import { missingAssets } from '../src/setup.ts';
 
 const tmp = () => `/tmp/ragana-ws-${Math.random().toString(36).slice(2)}`;
 
@@ -210,4 +212,165 @@ test('🔴 ОПЕЧАТКА во флаге отвергается, а не ух
   expect(parseArgs(['--search', 'вопрос']).unknown).toEqual([]);
   expect(parseArgs(['--index', '--json']).unknown).toEqual([]);
   expect(parseArgs(['--index', '--lang', 'rus']).unknown).toEqual([]);
+});
+
+test('--add берёт РОВНО один аргумент', () => {
+  const p = parseArgs(['--add', '/tmp/док']);
+  expect(p.action).toBe('add');
+  expect(p.prompt).toBe('/tmp/док');
+
+  // Два пути подряд не склеиваются в один несуществующий, как это
+  // делает --search со словами промпта
+  expect(parseArgs(['--add', '/tmp/a', '/tmp/b']).prompt).toBe('/tmp/a');
+  expect(parseArgs(['--add', '/tmp/док', '--json']).flags.json).toBe(true);
+});
+
+// ---------- ссылки на внешние папки и файлы ----------
+
+test('🟢 --add создаёт ссылку, и обход ИДЁТ по ней', async () => {
+  const base = tmp();
+  const { layout } = await ensureWorkspace(base);
+  const outside = `${base}-внешняя`;
+  await mkdir(join(outside, 'вложенная'), { recursive: true });
+  await writeFile(join(outside, 'а.txt'), 'текст про франшизу', 'utf8');
+  await writeFile(join(outside, 'вложенная', 'б.txt'), 'ещё текст', 'utf8');
+
+  const link = await addLink(layout.docsDir, outside);
+  expect(link.isDir).toBe(true);
+  expect(link.already).toBe(false);
+
+  // 🔴 Главное: без обхода по симлинкам ссылка была бы бесполезна —
+  // scanDocs не видел её содержимого вовсе (dirent у ссылки не является
+  // ни файлом, ни папкой).
+  const found = (await scanDocs(layout.docsDir)).map((f) => f.rel);
+  expect(found).toContain(`${link.name}/а.txt`);
+  expect(found).toContain(`${link.name}/вложенная/б.txt`);
+
+  await rm(base, { recursive: true, force: true });
+  await rm(outside, { recursive: true, force: true });
+});
+
+test('ссылка на ОДИН файл тоже индексируется', async () => {
+  const base = tmp();
+  const { layout } = await ensureWorkspace(base);
+  const outside = `${base}-внешняя`;
+  await mkdir(outside, { recursive: true });
+  const file = join(outside, 'договор.txt');
+  await writeFile(file, 'франшиза 300 евро', 'utf8');
+
+  const link = await addLink(layout.docsDir, file);
+  expect(link.isDir).toBe(false);
+  expect(link.name).toBe('договор.txt');
+
+  const found = await scanDocs(layout.docsDir);
+  const added = found.find((f) => f.rel === 'договор.txt');
+  expect(added).toBeDefined();
+  // Размер приходит с настоящего файла, а не со ссылки
+  expect(added!.size).toBe(Buffer.byteLength('франшиза 300 евро'));
+
+  await rm(base, { recursive: true, force: true });
+  await rm(outside, { recursive: true, force: true });
+});
+
+test('повторное добавление того же пути безвредно', async () => {
+  const base = tmp();
+  const { layout } = await ensureWorkspace(base);
+  const outside = `${base}-внешняя`;
+  await mkdir(outside, { recursive: true });
+
+  expect((await addLink(layout.docsDir, outside)).already).toBe(false);
+  expect((await addLink(layout.docsDir, outside)).already).toBe(true);
+
+  await rm(base, { recursive: true, force: true });
+  await rm(outside, { recursive: true, force: true });
+});
+
+test('🔴 ЦИКЛ по ссылкам не вешает обход', async () => {
+  const base = tmp();
+  const { layout } = await ensureWorkspace(base);
+  const outside = `${base}-внешняя`;
+  await mkdir(outside, { recursive: true });
+  await writeFile(join(outside, 'а.txt'), 'текст', 'utf8');
+  // ссылка на саму себя внутри себя: видимые пути бесконечны
+  await symlink(outside, join(outside, 'сама-на-себя'), 'junction');
+
+  await addLink(layout.docsDir, outside);
+  const found = await scanDocs(layout.docsDir);
+  // Файл виден один раз, а не бесконечно вглубь
+  expect(found.filter((f) => f.rel.endsWith('а.txt')).length).toBe(1);
+
+  await rm(base, { recursive: true, force: true });
+  await rm(outside, { recursive: true, force: true });
+});
+
+test('🔴 цель ВНУТРИ папки документов отвергается', async () => {
+  const base = tmp();
+  const { layout } = await ensureWorkspace(base);
+  const inside = join(layout.docsDir, 'своя');
+  await mkdir(inside, { recursive: true });
+
+  // Иначе документ попал бы в индекс дважды, под двумя путями
+  expect(addLink(layout.docsDir, inside)).rejects.toThrow(/внутри папки документов/);
+  expect(addLink(layout.docsDir, layout.docsDir)).rejects.toThrow(/внутри папки документов/);
+
+  await rm(base, { recursive: true, force: true });
+});
+
+test('занятое имя и несуществующий путь сообщают причину', async () => {
+  const base = tmp();
+  const { layout } = await ensureWorkspace(base);
+  const outside = `${base}-внешняя`;
+  await mkdir(join(outside, 'одинаково'), { recursive: true });
+  await mkdir(join(layout.docsDir, 'одинаково'), { recursive: true });
+
+  expect(addLink(layout.docsDir, join(outside, 'одинаково')))
+    .rejects.toThrow(/имя занято/);
+  expect(addLink(layout.docsDir, `${base}/такого-нет`))
+    .rejects.toThrow(/нет такого пути/);
+
+  await rm(base, { recursive: true, force: true });
+  await rm(outside, { recursive: true, force: true });
+});
+
+test('🔴 расшифровки: внутрь папки по ссылке, рядом со ссылкой на файл', async () => {
+  const base = tmp();
+  const { layout } = await ensureWorkspace(base);
+  const outside = `${base}-внешняя`;
+  await mkdir(join(outside, 'архив'), { recursive: true });
+  await writeFile(join(outside, 'архив', 'скан.pdf'), '%PDF-1.4 ...', 'utf8');
+  await writeFile(join(outside, 'одиночный.pdf'), '%PDF-1.4 ...', 'utf8');
+
+  const dirLink = await addLink(layout.docsDir, join(outside, 'архив'));
+  const fileLink = await addLink(layout.docsDir, join(outside, 'одиночный.pdf'));
+
+  const byRel = new Map((await scanDocs(layout.docsDir)).map((f) => [f.rel, f]));
+
+  // Индексатор пишет расшифровку по transcriptPath(file.abs) — повторяем
+  // ровно этот путь и смотрим, где файл оказался НА САМОМ ДЕЛЕ.
+  await writeFile(transcriptPath(byRel.get(`${dirLink.name}/скан.pdf`)!.abs), 'мд', 'utf8');
+  await writeFile(transcriptPath(byRel.get(fileLink.name)!.abs), 'мд', 'utf8');
+
+  // папка: рядом с оригиналом, в настоящем каталоге пользователя
+  expect(await Bun.file(join(outside, 'архив', 'скан.pdf.md')).exists()).toBe(true);
+  // файл: рядом со ссылкой, чужой каталог не засоряется
+  expect(await Bun.file(join(layout.docsDir, 'одиночный.pdf.md')).exists()).toBe(true);
+  expect(await Bun.file(join(outside, 'одиночный.pdf.md')).exists()).toBe(false);
+
+  await rm(base, { recursive: true, force: true });
+  await rm(outside, { recursive: true, force: true });
+});
+
+// ---------- подготовка окружения ----------
+
+test('🔴 неподготовленное дерево видно по меткам', async () => {
+  // Без этой проверки первая же команда падала сообщением
+  // «Cannot find module ...onnx from src/assets.ts» — про модуль, хотя
+  // причина в том, что не выполнен npm run setup.
+  const empty = tmp();
+  await mkdir(empty, { recursive: true });
+  const missing = await missingAssets(empty);
+  expect(missing.some((m) => m.startsWith('models/'))).toBe(true);
+  expect(missing).toContain('vendor/ort-common.mjs');
+  expect(missing).toContain('node_modules/@huggingface/transformers/package.json');
+  await rm(empty, { recursive: true, force: true });
 });

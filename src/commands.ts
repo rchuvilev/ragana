@@ -11,7 +11,7 @@
 
 import { C } from './colors.ts';
 import { RagStore } from './store.ts';
-import { writeSearchLog, type Layout } from './workspace.ts';
+import { addLink, writeSearchLog, type Layout } from './workspace.ts';
 import type { Embedder } from './types.ts';
 
 /** Коды возврата — часть контракта для пайплайнов. */
@@ -75,6 +75,42 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
   } finally {
     store.close();
   }
+}
+
+// ---------- добавление папки или файла ----------
+
+export async function cmdAdd(
+  { layout, flags }: CommandContext, target: string,
+): Promise<number> {
+  if (!target) {
+    console.error(C.r('нужен путь: ragana --add /путь/к/папке'));
+    return EXIT.badUsage;
+  }
+
+  let link;
+  try {
+    link = await addLink(layout.docsDir, target);
+  } catch (e) {
+    console.error(C.r(`не добавлено: ${(e as Error).message}`));
+    return EXIT.error;
+  }
+
+  if (flags.json) {
+    console.log(JSON.stringify(link, null, 2));
+    return EXIT.ok;
+  }
+
+  console.log(link.already
+    ? C.y(`уже добавлено: ${link.name}`)
+    : C.g(`добавлено (${link.isDir ? 'папка' : 'файл'}): `)
+      + `${link.name} ${C.dim('->')} ${link.target}`);
+  // Куда лягут расшифровки — не мелочь: в случае папки они появятся в
+  // чужом каталоге, и человек вправе знать об этом заранее.
+  console.log(C.dim(link.isDir
+    ? '  расшифровки (.md) лягут рядом с оригиналами, внутри этой папки'
+    : '  расшифровка (.md) ляжет рядом со ссылкой, в папке документов'));
+  console.log(C.dim('  дальше: ragana --index'));
+  return EXIT.ok;
 }
 
 // ---------- индексация ----------

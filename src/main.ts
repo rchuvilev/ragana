@@ -16,16 +16,26 @@
 import { C } from './colors.ts';
 import { ensureWorkspace } from './workspace.ts';
 import {
-  cmdOpen, cmdStatus, cmdIndex, cmdSearch, cmdReset, EXIT,
+  cmdOpen, cmdStatus, cmdIndex, cmdSearch, cmdReset, cmdAdd, EXIT,
   type CommandContext,
 } from './commands.ts';
+import { ensureAssets } from './setup.ts';
 import type { Embedder } from './types.ts';
 
 /** Действия в порядке приоритета: первый встреченный флаг побеждает. */
 const ACTIONS = [
-  'index', 'search', 'open', 'gui', 'status', 'reset', 'mcp', 'help',
+  'index', 'search', 'add', 'open', 'gui', 'status', 'reset', 'mcp', 'help',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
+
+/**
+ * Действиям из этого списка нужна модель, поэтому перед ними проверяется
+ * подготовка окружения. --status и --open обходятся без неё, и тянуть
+ * ради них 388 МБ было бы неуместно. --gui включён потому, что
+ * подготовка в TUI пошла бы ВНУТРИ дочернего процесса, где её вывод
+ * скрыт за строкой прогресса.
+ */
+const NEEDS_ASSETS = new Set<Action>(['index', 'search', 'mcp', 'gui']);
 
 /** Флаги-переключатели: не принимают значение. */
 const BOOLEAN = new Set([
@@ -39,7 +49,10 @@ const VALUED = new Set([
 
 export interface ParsedArgs {
   action: Action;
-  /** Промпт для --search: всё, что идёт после флага. */
+  /**
+   * Аргумент действия: промпт для --search (всё, что идёт после флага)
+   * либо путь для --add (ровно один следующий аргумент).
+   */
   prompt: string;
   flags: Record<string, string | boolean>;
   /** Флаги, которых мы не знаем — повод отказать, а не угадывать. */
@@ -81,6 +94,13 @@ export function parseArgs(argv: string[]): ParsedArgs {
             words.push(argv[++i]!);
           }
           prompt = words.join(' ');
+        } else if (key === 'add') {
+          // Путь берётся ОДНИМ аргументом, а не «всё до следующего
+          // флага», как у --search: иначе два пути подряд склеились бы в
+          // один несуществующий.
+          if (i + 1 < argv.length && !argv[i + 1]!.startsWith('--')) {
+            prompt = argv[++i]!;
+          }
         }
       }
       continue;
@@ -115,6 +135,7 @@ function helpText(): string {
 
   ${C.c('ragana --index')}              проиндексировать изменения
   ${C.c('ragana --search "вопрос"')}    найти с цитатами
+  ${C.c('ragana --add <путь>')}         добавить папку или файл ссылкой
   ${C.c('ragana --open')}               открыть папку документов
   ${C.c('ragana --gui')}                интерфейс в терминале
   ${C.c('ragana --status')}             что в индексе
@@ -177,6 +198,11 @@ async function main(): Promise<number> {
     return EXIT.ok;
   }
 
+  // Модели и vendor/ не лежат в репозитории, а вшиты статическим
+  // импортом, поэтому без них падает любая работающая с моделью команда
+  // — и падает сообщением про модуль, а не про окружение.
+  if (NEEDS_ASSETS.has(action)) await ensureAssets();
+
   const base = typeof flags.home === 'string' ? flags.home : undefined;
   const { layout, created } = await ensureWorkspace(base);
 
@@ -193,6 +219,9 @@ async function main(): Promise<number> {
     case 'status': return cmdStatus(ctx);
     case 'index': return cmdIndex(ctx);
     case 'search': return cmdSearch(ctx, prompt);
+    // prompt здесь — путь: у действия ровно один аргумент, и отдельное
+    // поле ради него завело бы второй способ передавать то же самое.
+    case 'add': return cmdAdd(ctx, prompt);
     case 'reset': return cmdReset(ctx);
 
     case 'mcp': {

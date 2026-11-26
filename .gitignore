@@ -1,6 +1,9 @@
 node_modules/
 *.apk
 models/
+# Рабочее место, которое программа создаёт рядом с собой: база, чужие
+# документы и история поисков. В репозитории ему делать нечего.
+/ragana/
 build/
 dist/
 vendor/
@@ -14,3 +17,4 @@ dist-linux/
 dist-webpage/
 dist-npm/
 dist-plugin/
+/ragana/

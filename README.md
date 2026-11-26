@@ -9,8 +9,7 @@
 Одно ядро, три оболочки: **CLI**, **Android APK**, **Chrome-расширение**.
 
 ```sh
-npm install
-sh tools/setup-model.sh                    # 113 МБ, один раз
+npm run setup                              # зависимости и модели, 388 МБ, один раз
 node cli.mjs index --dir ~/Документы
 node cli.mjs ask   --dir ~/Документы "какая франшиза при ДТП"
 ```

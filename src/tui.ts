@@ -94,8 +94,9 @@ function header(layout: Layout, store: { files: number; chunks: number }): strin
 const MENU = [
   { key: '1', label: 'Проиндексировать изменения', action: 'index' },
   { key: '2', label: 'Найти по документам', action: 'search' },
-  { key: '3', label: 'Открыть папку документов', action: 'open' },
-  { key: '4', label: 'Обновить состояние', action: 'status' },
+  { key: '3', label: 'Добавить папку или файл', action: 'add' },
+  { key: '4', label: 'Открыть папку документов', action: 'open' },
+  { key: '5', label: 'Обновить состояние', action: 'status' },
   { key: 'q', label: 'Выход', action: 'quit' },
 ] as const;
 
@@ -205,6 +206,14 @@ export async function runTui(layout: Layout): Promise<number> {
       const prompt = (await ask('  запрос: ')).trim();
       if (!prompt) continue;
       args = ['--search', prompt];
+    } else if (item.action === 'add') {
+      console.log(C.dim('  путь к папке или файлу вне базы знаний'));
+      console.log();
+      // Кавычки снимаются: терминал добавляет их при перетаскивании
+      // файла в окно, и путь с ними не существует.
+      const path = (await ask('  путь: ')).trim().replace(/^['"]|['"]$/g, '');
+      if (!path) continue;
+      args = ['--add', path];
     } else {
       args = [`--${item.action}`];
     }

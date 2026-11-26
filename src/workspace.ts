@@ -11,8 +11,11 @@
 //     knowledgebase.json   реестр: относительный путь -> хэш
 //     searches/            история поисков
 
-import { dirname, join, relative, sep } from 'node:path';
-import { mkdir, readdir, stat, readFile, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import {
+  mkdir, readdir, stat, lstat, readFile, writeFile,
+  realpath, symlink, readlink,
+} from 'node:fs/promises';
 
 export interface Layout {
   /** Корень `ragana/`. */
@@ -145,40 +148,57 @@ export interface ScannedFile {
  * Расшифровки (.md рядом с оригиналом) ИСКЛЮЧАЮТСЯ из обхода как
  * самостоятельные файлы: они производные, и включение их в реестр
  * означало бы, что правка оригинала порождает два «изменённых файла».
+ *
+ * ПО СИМЛИНКАМ ОБХОД ИДЁТ — на этом стоит `--add` (см. addLink). Поэтому
+ * тип записи спрашивается у stat, а НЕ у dirent: для ссылки dirent даёт
+ * `isSymbolicLink()`, то есть и `isDirectory()`, и `isFile()` ложны, и
+ * прежний код молча пропускал всё добавленное ссылкой.
  */
 export async function scanDocs(docsDir: string): Promise<ScannedFile[]> {
   const out: ScannedFile[] = [];
-  const transcripts = new Set<string>();
+  /** Реальные пути уже обойдённых папок — защита от циклов. */
+  const seen = new Set<string>();
 
   async function walk(dir: string): Promise<void> {
-    let entries;
+    // 🔴 БЕЗ ЭТОЙ ПРОВЕРКИ ссылка на родительскую папку даёт бесконечную
+    // рекурсию. Сравниваются РЕАЛЬНЫЕ пути: видимые у цикла всегда
+    // разные, они и накручиваются.
+    let real: string;
     try {
-      entries = await readdir(dir, { withFileTypes: true });
+      real = await realpath(dir);
     } catch {
       return;
     }
-    for (const e of entries) {
-      if (e.name.startsWith('.')) continue;
-      const abs = join(dir, e.name);
-      if (e.isDirectory()) {
-        if (SKIP_DIRS.has(e.name)) continue;
-        await walk(abs);
-        continue;
-      }
-      if (!e.isFile()) continue;
+    if (seen.has(real)) return;
+    seen.add(real);
 
-      const rel = relative(docsDir, abs).split(sep).join('/');
-      // *.<ext>.md — расшифровка, а не документ
-      if (/\.[^./]+\.md$/i.test(rel)) {
-        transcripts.add(rel);
-        continue;
-      }
+    let entries;
+    try {
+      entries = await readdir(dir);
+    } catch {
+      return;
+    }
+    for (const name of entries) {
+      if (name.startsWith('.')) continue;
+      const abs = join(dir, name);
+
       let st;
       try {
-        st = await stat(abs);
+        st = await stat(abs);   // идёт по ссылке; битая — исключение
       } catch {
         continue;
       }
+
+      if (st.isDirectory()) {
+        if (SKIP_DIRS.has(name)) continue;
+        await walk(abs);
+        continue;
+      }
+      if (!st.isFile()) continue;
+
+      const rel = relative(docsDir, abs).split(sep).join('/');
+      // *.<ext>.md — расшифровка, а не документ
+      if (/\.[^./]+\.md$/i.test(rel)) continue;
       if (st.size === 0) continue;
       out.push({ rel, abs, size: st.size, mtime: Math.floor(st.mtimeMs) });
     }
@@ -186,6 +206,78 @@ export async function scanDocs(docsDir: string): Promise<ScannedFile[]> {
 
   await walk(docsDir);
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
+}
+
+// ---------- добавление ссылок ----------
+
+export interface AddedLink {
+  /** Имя ссылки внутри knowledgebase. */
+  name: string;
+  /** Путь самой ссылки. */
+  dest: string;
+  /** Куда она ведёт (абсолютный путь). */
+  target: string;
+  isDir: boolean;
+  /** true, если такая же ссылка уже была: повтор безвреден. */
+  already: boolean;
+}
+
+/**
+ * Добавляет в папку документов симлинк на папку или файл снаружи.
+ *
+ * ПОЧЕМУ ССЫЛКА, А НЕ КОПИЯ: архив на десятки гигабайт копировать некуда,
+ * а правка оригинала должна подхватываться переиндексацией — с копией
+ * пришлось бы сверять два состояния и решать, какое главнее.
+ *
+ * КУДА ЛЯГУТ РАСШИФРОВКИ — следствие, а не отдельное решение: путь
+ * расшифровки это путь документа плюс `.md` (см. transcriptPath), а он
+ * строится от пути ВНУТРИ knowledgebase. Поэтому
+ *   ссылка на папку  -> `knowledgebase/дир/a.pdf.md` ведёт сквозь ссылку
+ *                       и ложится рядом с оригиналом, внутри той папки;
+ *   ссылка на файл   -> `knowledgebase/a.pdf.md` остаётся в
+ *                       knowledgebase рядом с самой ссылкой, чужая
+ *                       папка не засоряется.
+ */
+export async function addLink(docsDir: string, target: string): Promise<AddedLink> {
+  const abs = resolve(target);
+
+  let st;
+  try {
+    st = await stat(abs);
+  } catch {
+    throw new Error(`нет такого пути: ${abs}`);
+  }
+  const isDir = st.isDirectory();
+  if (!isDir && !st.isFile()) throw new Error(`не файл и не папка: ${abs}`);
+
+  const realTarget = await realpath(abs);
+  const realDocs = await realpath(docsDir);
+  // 🔴 Цель ВНУТРИ папки документов (или она сама) — это цикл в обходе и
+  // дубликаты в индексе: один документ попал бы в него дважды, под двумя
+  // путями, и обе копии конкурировали бы в выдаче.
+  if (realTarget === realDocs || realTarget.startsWith(realDocs + sep)) {
+    throw new Error('цель уже внутри папки документов');
+  }
+
+  const name = basename(abs);
+  const dest = join(docsDir, name);
+
+  const existingLink = await readlink(dest).catch(() => null);
+  if (existingLink !== null) {
+    const same = await realpath(dest).catch(() => null);
+    if (same === realTarget) return { name, dest, target: abs, isDir, already: true };
+    throw new Error(`имя занято другой ссылкой: ${name} -> ${existingLink}`);
+  }
+  // lstat, а не stat: битая ссылка существует, но stat по ней падает, и
+  // мы бы попытались создать ссылку поверх занятого имени.
+  if (await lstat(dest).then(() => true).catch(() => false)) {
+    throw new Error(`имя занято: ${name}`);
+  }
+
+  // 'junction' на Windows вместо 'dir': не требует прав администратора.
+  // На остальных системах параметр игнорируется.
+  await symlink(abs, dest, isDir ? 'junction' : 'file');
+  return { name, dest, target: abs, isDir, already: false };
 }
 
 export interface RegistryDiff {
