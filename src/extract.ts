@@ -15,6 +15,28 @@
 
 import { $ } from 'bun';
 import { basename, extname, join } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { missingTool, missingAnyTool } from './tools.ts';
+
+/**
+ * Путь в том виде, в каком его понимает tesseract.
+ *
+ * 🔴 LEPTONICA (БИБЛИОТЕКА ВНУТРИ TESSERACT) ПОДМЕНЯЕТ ПУТИ, НАЧИНАЮЩИЕСЯ
+ * С `/tmp`: она считает их «своим» временным каталогом и переписывает на
+ * системный. На macOS это `/var/folders/.../T/`, поэтому файл
+ * оказывается не найден:
+ *
+ *   Error in fopenReadStream: failed to open locally with tail скан.png
+ *   Leptonica Error in findFileFormat: image file not found: /tmp/скан.png
+ *
+ * При этом ТОТ ЖЕ файл по пути `/private/tmp/скан.png` читается без
+ * нареканий. Отсюда правило: tesseract получает ТОЛЬКО настоящий путь.
+ * На Linux realpath ничего не меняет, и подмена там безвредна.
+ */
+async function ocrPath(path: string): Promise<string> {
+  return realpath(path).catch(() => path);
+}
 
 /** Что делать с медиа: расшифровка дорогая, решает пользователь. */
 export type MediaPolicy = 'skip' | 'transcribe';
@@ -142,7 +164,10 @@ async function pdfTextLayer(path: string): Promise<string[]> {
 async function pdfOcr(
   path: string, langs: string, onProgress?: (n: string) => void,
 ): Promise<string[]> {
-  const tmp = join('/tmp', `ragana-ocr-${Date.now()}`);
+  // tmpdir(), а не '/tmp': см. ocrPath — из каталога с таким именем
+  // tesseract не прочитает ни одной отрендеренной страницы.
+  const base = await ocrPath(tmpdir());
+  const tmp = join(base, `ragana-ocr-${Date.now()}`);
   await $`mkdir -p ${tmp}`.quiet().nothrow();
   try {
     // 200 dpi — компромисс: ниже теряется мелкий шрифт, выше растёт время
@@ -181,6 +206,7 @@ async function pdfOcr(
 async function ocrAdaptive(
   path: string, requested: string,
 ): Promise<{ text: string; langs: string }> {
+  path = await ocrPath(path);
   const first = await $`tesseract ${path} stdout -l ${requested}`.quiet().nothrow();
   const firstText = first.exitCode === 0 ? first.stdout.toString('utf8').trim() : '';
 
@@ -252,6 +278,9 @@ export async function extractToMarkdown(
   }
 
   if (kind === 'pdf') {
+    const noPdftotext = missingTool('pdftotext');
+    if (noPdftotext) warnings.push(noPdftotext);
+
     let pages = await pdfTextLayer(path);
     let method = 'pdftotext (текстовый слой)';
 
@@ -259,13 +288,20 @@ export async function extractToMarkdown(
     // коду возврата: pdftotext успешно отдаёт пустоту для сканов.
     const chars = pages.join('').trim().length;
     if (chars < 40 * Math.max(1, pages.length)) {
-      onProgress?.('текстового слоя нет, включаю OCR');
-      const ocr = await pdfOcr(path, ocrLanguages, onProgress);
-      if (ocr.join('').trim().length > chars) {
-        pages = ocr;
-        method = `OCR tesseract (${ocrLanguages})`;
-      } else if (chars === 0) {
-        warnings.push('ни текстового слоя, ни распознаваемого текста');
+      // Без программ распознавание не состоится, и сказать об этом надо
+      // ДО работы: иначе отказ выглядит как «в документе нет текста».
+      const noOcr = missingAnyTool('pdftoppm', 'tesseract');
+      if (noOcr) {
+        warnings.push(`похоже на скан, нужно распознавание: ${noOcr}`);
+      } else {
+        onProgress?.('текстового слоя нет, включаю OCR');
+        const ocr = await pdfOcr(path, ocrLanguages, onProgress);
+        if (ocr.join('').trim().length > chars) {
+          pages = ocr;
+          method = `OCR tesseract (${ocrLanguages})`;
+        } else if (chars === 0) {
+          warnings.push('ни текстового слоя, ни распознаваемого текста');
+        }
       }
     }
 
@@ -287,9 +323,17 @@ export async function extractToMarkdown(
     let method = '';
 
     if (ocrEngine !== 'florence') {
-      const res = await ocrAdaptive(path, ocrLanguages);
-      text = res.text;
-      method = `OCR tesseract (${res.langs})`;
+      const noTesseract = missingTool('tesseract');
+      if (noTesseract) {
+        // Florence-2 ниже всё равно опишет картинку, поэтому это
+        // предупреждение, а не отказ: текст не распознан, но файл не
+        // выпадает из индекса целиком.
+        warnings.push(noTesseract);
+      } else {
+        const res = await ocrAdaptive(path, ocrLanguages);
+        text = res.text;
+        method = `OCR tesseract (${res.langs})`;
+      }
     }
 
     // Florence-2 зовётся ТОЛЬКО за описанием и только когда tesseract

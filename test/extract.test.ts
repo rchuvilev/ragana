@@ -3,6 +3,7 @@ import {
   kindOf, needsTranscript, transcriptPath, stamp,
   parseAnchors, anchorAt, extractToMarkdown,
 } from '../src/extract.ts';
+import { hasTool, missingTool, describeMissing } from '../src/tools.ts';
 
 const REAL_PDF = '/var/minis/shared/Flights_AGP-RIX_25-26_Oct_2026.pdf';
 
@@ -151,4 +152,27 @@ test('🔴 таблицы форматов ядра и платформы СОГ
     }
   }
   expect(mismatched).toEqual([]);
+});
+
+// ---------- внешние программы ----------
+
+test('🔴 о недостающей программе сообщается вместе с командой установки', () => {
+  // Раньше отсутствие программы выглядело как «текста не нашлось»:
+  // вызовы идут через .nothrow(), и скан молча давал пустую расшифровку.
+  expect(describeMissing('tesseract', 'darwin'))
+    .toContain('brew install tesseract tesseract-lang');
+  expect(describeMissing('tesseract', 'linux'))
+    .toContain('sudo apt install tesseract-ocr');
+  expect(describeMissing('ffmpeg', 'win32')).toContain('scoop install ffmpeg');
+  // назначение программы тоже в тексте: иначе непонятно, что потеряно
+  expect(describeMissing('pdftotext', 'linux')).toContain('текстовый слой PDF');
+  // неизвестное имя не ломает сообщение
+  expect(describeMissing('нечто', 'linux')).toContain('нечто');
+});
+
+test('наличие программы определяется по действительности', () => {
+  expect(hasTool('sh')).toBe(true);
+  expect(missingTool('sh')).toBe(null);
+  expect(hasTool('ragana-нет-такой-программы')).toBe(false);
+  expect(missingTool('ragana-нет-такой-программы')).toMatch(/нет программы/);
 });

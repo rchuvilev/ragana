@@ -57,6 +57,12 @@ async function loadPipeline(model: string, onProgress?: (n: string) => void) {
  * контейнерами, включая видео, откуда берётся только дорожка.
  */
 async function decodeAudio(path: string): Promise<Float32Array> {
+  // Без проверки отсутствие ffmpeg давало ENOENT из недр Bun.spawn —
+  // сообщение про системный вызов вместо «поставьте ffmpeg».
+  const { missingTool } = await import('./tools.ts');
+  const absent = missingTool('ffmpeg');
+  if (absent) throw new Error(absent);
+
   const proc = Bun.spawn([
     'ffmpeg', '-v', 'error', '-i', path,
     '-f', 'f32le', '-ac', '1', '-ar', '16000', '-',
