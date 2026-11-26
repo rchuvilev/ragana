@@ -15,6 +15,7 @@ import {
   addLink, listLinks, writeSearchLog, loadKnowledgeBase, saveKnowledgeBase,
   type Layout,
 } from './workspace.ts';
+import { toolStatus } from './tools.ts';
 import type { Embedder } from './types.ts';
 
 /** Коды возврата — часть контракта для пайплайнов. */
@@ -61,6 +62,7 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
     // понять, а путь к оригиналу — это то, что человек ищет в первую
     // очередь, увидев незнакомое имя в выдаче.
     const links = await listLinks(layout.docsDir);
+    const tools = toolStatus();
 
     if (flags.json) {
       console.log(JSON.stringify({
@@ -69,6 +71,7 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
         files, chunks,
         model: store.getMeta('model'),
         links,
+        tools,
       }, null, 2));
       return EXIT.ok;
     }
@@ -90,6 +93,27 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
         );
       }
     }
+
+    // Список показывается ЦЕЛИКОМ, а не только нехватка: иначе нельзя
+    // убедиться, что проверка вообще что-то проверяет, и «пусто» читается
+    // как «всё хорошо».
+    console.log();
+    console.log(C.b('программы'));
+    const nameWidth = Math.max(...tools.map((t) => t.name.length));
+    for (const t of tools) {
+      const mark = t.ok ? C.g('есть') : C.r('НЕТ ');
+      console.log(`  ${mark}  ${t.name.padEnd(nameWidth)}  ${C.dim(t.purpose)}`);
+    }
+    const absent = tools.filter((t) => !t.ok);
+    if (absent.length > 0) {
+      // Команды установки не повторяются: один пакет даёт несколько программ
+      const commands = [...new Set(absent.map((t) => t.install).filter(Boolean))];
+      for (const cmd of commands) console.log(C.y(`  установить: ${cmd}`));
+      console.log(C.dim('  либо разом: npm run setup'));
+    }
+    // Модель расшифровки речи в этот список не входит: она не программа и
+    // тянется с CDN при первом --media, а не ставится заранее.
+    console.log(C.dim('  whisper для --media скачивается с CDN при первом запуске'));
 
     if (files === 0) {
       console.log(C.y('\nпусто — положите документы и запустите ragana --index'));

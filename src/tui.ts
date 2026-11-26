@@ -11,6 +11,7 @@
 import type { Layout } from './workspace.ts';
 import { RagStore } from './store.ts';
 import { humanEta } from './progress.ts';
+import { toolStatus } from './tools.ts';
 import { C } from './colors.ts';
 
 
@@ -81,12 +82,22 @@ function clear(): void {
 }
 
 function header(layout: Layout, store: { files: number; chunks: number }): string {
+  // Состояние внешних программ видно СРАЗУ, при старте: без них молча не
+  // читаются сканы, картинки и медиа, и понять это по пустой выдаче
+  // невозможно. В строку, а не таблицей, — меню должно остаться читаемым.
+  const tools = toolStatus();
+  const absent = tools.filter((t) => !t.ok).map((t) => t.name);
+  const toolsLine = absent.length === 0
+    ? C.g(`все ${tools.length} на месте`)
+    : C.r(`нет: ${absent.join(', ')}`) + C.dim('  — npm run setup');
+
   return [
     C.b('  ragana') + C.dim('  — локальный RAG по вашим документам'),
     '',
     `  ${C.dim('папка')}      ${layout.docsDir}`,
     `  ${C.dim('файлов')}     ${store.files}` +
     `   ${C.dim('фрагментов')} ${store.chunks}`,
+    `  ${C.dim('программы')}  ${toolsLine}`,
     '',
   ].join('\n');
 }

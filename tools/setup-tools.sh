@@ -27,6 +27,7 @@ report() {
               "pdftoppm:рендер страниц PDF для OCR" \
               "tesseract:распознавание картинок и сканов" \
               "ffmpeg:расшифровка аудио и видео" \
+              "ffprobe:длительность аудио и видео" \
               "magick:описание картинок через Florence-2"; do
     bin=${pair%%:*}
     what=${pair#*:}
@@ -45,6 +46,7 @@ missing=''
 have pdftotext || missing="$missing poppler"
 have tesseract || missing="$missing tesseract"
 have ffmpeg    || missing="$missing ffmpeg"
+have ffprobe   || missing="$missing ffmpeg"   # тот же пакет
 have magick    || missing="$missing imagemagick"
 
 [ -z "$missing" ] && { echo "  всё на месте"; exit 0; }

@@ -3,7 +3,7 @@ import {
   kindOf, needsTranscript, transcriptPath, stamp,
   parseAnchors, anchorAt, extractToMarkdown,
 } from '../src/extract.ts';
-import { hasTool, missingTool, describeMissing } from '../src/tools.ts';
+import { hasTool, missingTool, describeMissing, TOOLS } from '../src/tools.ts';
 
 const REAL_PDF = '/var/minis/shared/Flights_AGP-RIX_25-26_Oct_2026.pdf';
 
@@ -175,4 +175,16 @@ test('наличие программы определяется по дейст
   expect(missingTool('sh')).toBe(null);
   expect(hasTool('ragana-нет-такой-программы')).toBe(false);
   expect(missingTool('ragana-нет-такой-программы')).toMatch(/нет программы/);
+});
+
+test('🔴 список программ в коде и в setup-скрипте не разошёлся', async () => {
+  // Два списка (src/tools.ts и tools/setup-tools.sh) неизбежны: скрипт
+  // обязан работать, даже если bun сломан. Но разойдясь, они показали бы
+  // «всё на месте» при нехватке — поэтому совпадение проверяется.
+  const script = await Bun.file(
+    new URL('../tools/setup-tools.sh', import.meta.url).pathname,
+  ).text();
+  for (const name of TOOLS) {
+    expect(script).toContain(`"${name}:`);
+  }
 });

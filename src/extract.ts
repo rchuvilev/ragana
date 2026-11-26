@@ -378,6 +378,14 @@ export async function extractToMarkdown(
   }
 
   if (kind === 'audio' || kind === 'video') {
+    // ffprobe проверяется наравне с ffmpeg: без него длительность молча
+    // становится нулём, и сообщение об ожидаемом времени врёт.
+    const noMedia = missingAnyTool('ffprobe', 'ffmpeg');
+    if (noMedia && media !== 'skip') {
+      warnings.push(noMedia);
+      return { markdown: '', method: 'пропущено', units: 0, warnings };
+    }
+
     const dur = await durationOf(path);
     if (media === 'skip') {
       // Честный отказ вместо молчаливой индексации пустого документа.

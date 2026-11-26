@@ -17,6 +17,10 @@ const PURPOSE: Record<string, string> = {
   pdftotext: 'текстовый слой PDF',
   pdftoppm: 'рендер страниц PDF для распознавания',
   ffmpeg: 'расшифровка аудио и видео',
+  // 🔴 ffprobe ОТДЕЛЬНО, хотя приезжает тем же пакетом: durationOf()
+  // зовёт именно его, и собранный без него ffmpeg дал бы длительность 0
+  // без единого объяснения.
+  ffprobe: 'длительность аудио и видео',
   magick: 'подготовка картинок для Florence-2',
 };
 
@@ -39,6 +43,11 @@ const INSTALL: Record<string, Record<string, string>> = {
     win32: 'scoop install poppler',
   },
   ffmpeg: {
+    darwin: 'brew install ffmpeg',
+    linux: 'sudo apt install ffmpeg',
+    win32: 'scoop install ffmpeg',
+  },
+  ffprobe: {
     darwin: 'brew install ffmpeg',
     linux: 'sudo apt install ffmpeg',
     win32: 'scoop install ffmpeg',
@@ -80,6 +89,34 @@ export function describeMissing(name: string, platform = process.platform): stri
 /** Сообщение о недостающей программе — или null, если она на месте. */
 export function missingTool(name: string): string | null {
   return hasTool(name) ? null : describeMissing(name);
+}
+
+/**
+ * Все внешние программы, которыми пользуется приложение.
+ *
+ * Один список на всё: он же показывается в --status, он же в TUI. Две
+ * копии разошлись бы, и человек увидел бы «всё на месте» при нехватке.
+ */
+export const TOOLS = [
+  'pdftotext', 'pdftoppm', 'tesseract', 'ffmpeg', 'ffprobe', 'magick',
+] as const;
+
+export interface ToolInfo {
+  name: string;
+  purpose: string;
+  /** Есть ли в PATH. */
+  ok: boolean;
+  /** Команда установки для текущей системы. */
+  install: string;
+}
+
+export function toolStatus(platform = process.platform): ToolInfo[] {
+  return TOOLS.map((name) => ({
+    name,
+    purpose: PURPOSE[name] ?? '',
+    ok: hasTool(name),
+    install: INSTALL[name]?.[platform] ?? '',
+  }));
 }
 
 /** Первая недостающая из списка. Нужен весь набор — хватит одного отказа. */
