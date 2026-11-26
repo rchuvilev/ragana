@@ -16,6 +16,7 @@ import {
   type Layout,
 } from './workspace.ts';
 import { toolStatus } from './tools.ts';
+import { assetStatus, REMOTE_MODEL } from './setup.ts';
 import type { Embedder } from './types.ts';
 
 /** Коды возврата — часть контракта для пайплайнов. */
@@ -63,6 +64,7 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
     // очередь, увидев незнакомое имя в выдаче.
     const links = await listLinks(layout.docsDir);
     const tools = toolStatus();
+    const assets = await assetStatus();
 
     if (flags.json) {
       console.log(JSON.stringify({
@@ -72,6 +74,8 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
         model: store.getMeta('model'),
         links,
         tools,
+        assets,
+        remoteModel: REMOTE_MODEL,
       }, null, 2));
       return EXIT.ok;
     }
@@ -111,9 +115,27 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
       for (const cmd of commands) console.log(C.y(`  установить: ${cmd}`));
       console.log(C.dim('  либо разом: npm run setup'));
     }
-    // Модель расшифровки речи в этот список не входит: она не программа и
-    // тянется с CDN при первом --media, а не ставится заранее.
-    console.log(C.dim('  whisper для --media скачивается с CDN при первом запуске'));
+    // Модели и рантайм — такая же зависимость, как программы, только
+    // вшиваемая. Без них не работает вообще ничего, поэтому они в том же
+    // отчёте, а не «где-то в документации».
+    console.log();
+    console.log(C.b('модели и рантайм'));
+    const assetWidth = Math.max(...assets.map((a) => a.name.length));
+    for (const a of assets) {
+      const mark = a.ok ? C.g('есть') : C.r('НЕТ ');
+      console.log(
+        `  ${mark}  ${a.name.padEnd(assetWidth)}  ${C.dim(a.purpose)}`
+        + `  ${C.dim(`[${a.where}]`)}`,
+      );
+    }
+    if (assets.some((a) => !a.ok)) {
+      console.log(C.y('  готовятся командой: npm run setup'));
+    }
+    // Whisper стоит особняком: он не вшит и не ставится заранее.
+    console.log(
+      `  ${C.dim('—   ')}  ${REMOTE_MODEL.name.padEnd(assetWidth)}  `
+      + `${C.dim(REMOTE_MODEL.purpose)}  ${C.dim(`[${REMOTE_MODEL.note}]`)}`,
+    );
 
     if (files === 0) {
       console.log(C.y('\nпусто — положите документы и запустите ragana --index'));

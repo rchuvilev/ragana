@@ -12,6 +12,7 @@ import type { Layout } from './workspace.ts';
 import { RagStore } from './store.ts';
 import { humanEta } from './progress.ts';
 import { toolStatus } from './tools.ts';
+import { assetStatus } from './setup.ts';
 import { C } from './colors.ts';
 
 
@@ -81,7 +82,11 @@ function clear(): void {
   process.stdout.write('\x1b[2J\x1b[H');
 }
 
-function header(layout: Layout, store: { files: number; chunks: number }): string {
+function header(
+  layout: Layout,
+  store: { files: number; chunks: number },
+  assets: { name: string; ok: boolean; where: string }[],
+): string {
   // Состояние внешних программ видно СРАЗУ, при старте: без них молча не
   // читаются сканы, картинки и медиа, и понять это по пустой выдаче
   // невозможно. В строку, а не таблицей, — меню должно остаться читаемым.
@@ -98,8 +103,21 @@ function header(layout: Layout, store: { files: number; chunks: number }): strin
     `  ${C.dim('файлов')}     ${store.files}` +
     `   ${C.dim('фрагментов')} ${store.chunks}`,
     `  ${C.dim('программы')}  ${toolsLine}`,
+    `  ${C.dim('модели')}     ${assetsLine(assets)}`,
     '',
   ].join('\n');
+}
+
+/** Модели и рантайм — такая же зависимость, как программы. */
+function assetsLine(assets: { name: string; ok: boolean; where: string }[]): string {
+  const absent = assets.filter((a) => !a.ok).map((a) => a.name);
+  if (absent.length > 0) {
+    return C.r(`нет: ${absent.join(', ')}`) + C.dim('  — npm run setup');
+  }
+  // Откуда берутся, видно сразу: в бинаре они внутри, в разработке на диске
+  const where = assets[0]?.where ?? 'диск';
+  return C.g(`все ${assets.length} на месте`)
+    + C.dim(` (${where}) · whisper для --media — с CDN`);
 }
 
 const MENU = [
@@ -185,7 +203,7 @@ export async function runTui(layout: Layout): Promise<number> {
   for (;;) {
     clear();
     const stats = readStats(layout);
-    console.log(header(layout, stats));
+    console.log(header(layout, stats, await assetStatus()));
     for (const m of MENU) {
       console.log(`  ${C.inv(` ${m.key} `)}  ${m.label}`);
     }

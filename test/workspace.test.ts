@@ -9,7 +9,7 @@ import {
 } from '../src/workspace.ts';
 import { parseArgs } from '../src/main.ts';
 import { transcriptPath } from '../src/extract.ts';
-import { missingAssets } from '../src/setup.ts';
+import { missingAssets, assetStatus } from '../src/setup.ts';
 
 const tmp = () => `/tmp/ragana-ws-${Math.random().toString(36).slice(2)}`;
 
@@ -467,4 +467,21 @@ test('🟢 --status видит ссылки и отличает оборванн
 
   await rm(base, { recursive: true, force: true });
   await rm(outside, { recursive: true, force: true });
+});
+
+test('🔴 модели и рантайм показываются наравне с программами', async () => {
+  // Раньше их состояние жило только внутри ensureAssets и в отчёт не
+  // попадало: человек видел список программ и считал, что это всё.
+  const empty = tmp();
+  await mkdir(empty, { recursive: true });
+  const absent = await assetStatus(empty);
+  expect(absent.map((a) => a.name)).toContain('multilingual-e5-small');
+  expect(absent.map((a) => a.name)).toContain('florence-2-base');
+  expect(absent.every((a) => !a.ok && a.where === 'нет')).toBe(true);
+
+  // Один список на проверку и на показ: метки берутся оттуда же
+  const missing = await missingAssets(empty);
+  expect(missing.length).toBe(absent.length);
+
+  await rm(empty, { recursive: true, force: true });
 });

@@ -19,23 +19,86 @@ import { C } from './colors.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 
-/** Файлы, по которым видно, что `npm run setup` отработал. */
-const MARKERS = [
-  'node_modules/@huggingface/transformers/package.json',
-  'models/multilingual-e5-small/onnx/model_quantized.onnx',
-  'models/florence-2-base/onnx/vision_encoder_quantized.onnx',
-  'vendor/ort-common.mjs',
+/**
+ * Вшиваемые ресурсы — ОДИН список, как TOOLS в src/tools.ts.
+ *
+ * Отсюда берутся и проверка подготовки, и показ в --status с TUI. Две
+ * копии разошлись бы, и человек увидел бы «всё на месте» при нехватке.
+ */
+export interface Asset {
+  name: string;
+  purpose: string;
+  /** Файл, по наличию которого видно, что ресурс готов. */
+  marker: string;
+}
+
+export const ASSETS: readonly Asset[] = [
+  {
+    name: 'multilingual-e5-small',
+    purpose: 'смысловой поиск, 113 МБ',
+    marker: 'models/multilingual-e5-small/onnx/model_quantized.onnx',
+  },
+  {
+    name: 'florence-2-base',
+    purpose: 'описание картинок, 275 МБ',
+    marker: 'models/florence-2-base/onnx/vision_encoder_quantized.onnx',
+  },
+  {
+    name: 'onnxruntime',
+    purpose: 'исполнение моделей (WASM)',
+    marker: 'vendor/ort-common.mjs',
+  },
+  {
+    name: '@huggingface/transformers',
+    purpose: 'загрузка и запуск моделей',
+    marker: 'node_modules/@huggingface/transformers/package.json',
+  },
 ];
+
+/** Модель, которой нет ни в бинаре, ни в setup: тянется по сети. */
+export const REMOTE_MODEL = {
+  name: 'whisper-tiny|base|small',
+  purpose: 'расшифровка речи (--media)',
+  note: 'скачивается с CDN при первом запуске',
+};
 
 /** Запуск из исходников: интерпретатор bun, а не собранный бинарь. */
 export function isDevRun(): boolean {
   return /[\\/]bun(\.exe)?$/.test(process.execPath);
 }
 
+export interface AssetInfo extends Asset {
+  ok: boolean;
+  /** Откуда ресурс берётся при этом запуске. */
+  where: 'бинарь' | 'диск' | 'нет';
+}
+
+/**
+ * Состояние ресурсов.
+ *
+ * 🔴 В СОБРАННОМ БИНАРЕ ПРОВЕРЯТЬ НЕЧЕГО: модели вшиты через
+ * `import … with { type: 'file' }`, файлов рядом нет, и поиск их на диске
+ * дал бы ложное «НЕТ» при полностью рабочей программе. Поэтому там
+ * сразу «вшито», а проверка по меткам — только для запуска из исходников.
+ */
+export async function assetStatus(root = ROOT): Promise<AssetInfo[]> {
+  const dev = isDevRun();
+  const out: AssetInfo[] = [];
+  for (const a of ASSETS) {
+    if (!dev) {
+      out.push({ ...a, ok: true, where: 'бинарь' });
+      continue;
+    }
+    const ok = await Bun.file(join(root, a.marker)).exists();
+    out.push({ ...a, ok, where: ok ? 'диск' : 'нет' });
+  }
+  return out;
+}
+
 export async function missingAssets(root = ROOT): Promise<string[]> {
   const missing: string[] = [];
-  for (const m of MARKERS) {
-    if (!(await Bun.file(join(root, m)).exists())) missing.push(m);
+  for (const a of ASSETS) {
+    if (!(await Bun.file(join(root, a.marker)).exists())) missing.push(a.marker);
   }
   return missing;
 }
