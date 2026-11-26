@@ -2,9 +2,9 @@ import { test, expect } from 'bun:test';
 import { rm, mkdir, writeFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  layoutOf, ensureWorkspace, loadRegistry, saveRegistry,
+  layoutOf, ensureWorkspace, loadKnowledgeBase, saveKnowledgeBase,
   diffRegistry, describeDiff, hasWork, searchFileName,
-  writeSearchLog, scanDocs, hashFile, addLink,
+  writeSearchLog, scanDocs, hashFile, addLink, applyExclusions, DEFAULT_KB,
 } from '../src/workspace.ts';
 import { parseArgs } from '../src/main.ts';
 import { transcriptPath } from '../src/extract.ts';
@@ -28,19 +28,28 @@ test('🟢 первый запуск создаёт всё необходимо�
   expect(await Bun.file(layout.registryFile).exists()).toBe(true);
   // подсказка внутри папки — пользователь откроет её через --open
   expect(await Bun.file(join(layout.docsDir, 'ПРОЧТИ-МЕНЯ.md')).exists()).toBe(true);
-  expect(await loadRegistry(layout.registryFile)).toEqual({});
+  // Файл создаётся С ПРАВИЛАМИ по умолчанию, а не пустым {}: иначе о
+  // существовании правил можно узнать только из документации.
+  expect(await loadKnowledgeBase(layout.registryFile)).toEqual({
+    excludeFileRegex: '',
+    excludeFileMoreXMb: 5,
+    filesProcessed: {},
+  });
   await rm(base, { recursive: true, force: true });
 });
 
 test('повторный запуск ничего не перезаписывает', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
-  await saveRegistry(layout.registryFile, { 'a.txt': 'HASH' });
+  await saveKnowledgeBase(layout.registryFile, {
+    ...DEFAULT_KB, filesProcessed: { 'a.txt': 'HASH' },
+  });
 
   const again = await ensureWorkspace(base);
   expect(again.created).toBe(false);
   // реестр обязан уцелеть, иначе каждый запуск = полная переиндексация
-  expect(await loadRegistry(layout.registryFile)).toEqual({ 'a.txt': 'HASH' });
+  expect((await loadKnowledgeBase(layout.registryFile)).filesProcessed)
+    .toEqual({ 'a.txt': 'HASH' });
   await rm(base, { recursive: true, force: true });
 });
 
@@ -49,17 +58,25 @@ test('повреждённый реестр читается как пустой
   const { layout } = await ensureWorkspace(base);
   await writeFile(layout.registryFile, '{это не json', 'utf8');
   // Пустой реестр = полная переиндексация: медленно, но корректно.
-  expect(await loadRegistry(layout.registryFile)).toEqual({});
+  // Файл создаётся С ПРАВИЛАМИ по умолчанию, а не пустым {}: иначе о
+  // существовании правил можно узнать только из документации.
+  expect(await loadKnowledgeBase(layout.registryFile)).toEqual({
+    excludeFileRegex: '',
+    excludeFileMoreXMb: 5,
+    filesProcessed: {},
+  });
   await rm(base, { recursive: true, force: true });
 });
 
 test('реестр сохраняется отсортированным', async () => {
   const base = tmp();
   const { layout } = await ensureWorkspace(base);
-  await saveRegistry(layout.registryFile, { 'b': '2', 'a': '1', 'c': '3' });
+  await saveKnowledgeBase(layout.registryFile, {
+    ...DEFAULT_KB, filesProcessed: { 'b': '2', 'a': '1', 'c': '3' },
+  });
   const raw = await Bun.file(layout.registryFile).text();
   // Отсортированный ключами файл даёт осмысленный diff в git
-  expect(Object.keys(JSON.parse(raw))).toEqual(['a', 'b', 'c']);
+  expect(Object.keys(JSON.parse(raw).filesProcessed)).toEqual(['a', 'b', 'c']);
   await rm(base, { recursive: true, force: true });
 });
 
@@ -373,4 +390,57 @@ test('🔴 неподготовленное дерево видно по мет�
   expect(missing).toContain('vendor/ort-common.mjs');
   expect(missing).toContain('node_modules/@huggingface/transformers/package.json');
   await rm(empty, { recursive: true, force: true });
+});
+
+// ---------- правила отбора в knowledgebase.json ----------
+
+test('🔴 СТАРЫЙ плоский формат читается как filesProcessed', async () => {
+  const base = tmp();
+  const { layout } = await ensureWorkspace(base);
+  // Так файл выглядел до появления правил. Потеря его содержимого
+  // означала бы для существующих баз полную переиндексацию на ровном месте.
+  await writeFile(
+    layout.registryFile,
+    JSON.stringify({ 'договор.pdf': 'HASH1', 'полис.txt': 'HASH2' }),
+    'utf8',
+  );
+  const kb = await loadKnowledgeBase(layout.registryFile);
+  expect(kb.filesProcessed).toEqual({ 'договор.pdf': 'HASH1', 'полис.txt': 'HASH2' });
+  expect(kb.excludeFileRegex).toBe('');
+  expect(kb.excludeFileMoreXMb).toBe(5);
+  await rm(base, { recursive: true, force: true });
+});
+
+test('мусор в полях правил подменяется значениями по умолчанию', async () => {
+  const base = tmp();
+  const { layout } = await ensureWorkspace(base);
+  await writeFile(layout.registryFile, JSON.stringify({
+    excludeFileRegex: 42, excludeFileMoreXMb: -1, filesProcessed: { 'a.txt': 'H' },
+  }), 'utf8');
+  const kb = await loadKnowledgeBase(layout.registryFile);
+  expect(kb.excludeFileRegex).toBe('');
+  expect(kb.excludeFileMoreXMb).toBe(5);
+  expect(kb.filesProcessed).toEqual({ 'a.txt': 'H' });
+  await rm(base, { recursive: true, force: true });
+});
+
+test('отсев: регэксп по пути, предел размера, ноль = без предела', () => {
+  const f = (rel: string, size: number) => ({ rel, abs: `/x/${rel}`, size, mtime: 0 });
+  const files = [
+    f('договор.txt', 1000),
+    f('стили/main.css', 1000),
+    f('выгрузка.txt', 6 * 1024 * 1024),
+  ];
+
+  const byRegex = applyExclusions(files, { ...DEFAULT_KB, excludeFileRegex: '\\.css$' });
+  expect(byRegex.keep.map((x) => x.rel)).toEqual(['договор.txt']);
+  expect(byRegex.skipped.map((x) => x.rel)).toEqual(['стили/main.css', 'выгрузка.txt']);
+
+  const noLimit = applyExclusions(files, { ...DEFAULT_KB, excludeFileMoreXMb: 0 });
+  expect(noLimit.keep.length).toBe(3);
+
+  // негодный регэксп = правило не применяется, но о нём сообщают
+  const broken = applyExclusions(files, { ...DEFAULT_KB, excludeFileRegex: '([' });
+  expect(broken.problem).toMatch(/excludeFileRegex/);
+  expect(broken.keep.map((x) => x.rel)).toContain('договор.txt');
 });

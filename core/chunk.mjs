@@ -89,6 +89,42 @@ export function sentences(text) {
 }
 
 /**
+ * Режет куски длиннее предела на части, не превышающие его.
+ *
+ * Граница ищется по ближайшему пробелу назад, чтобы не рвать слово
+ * посередине; если пробела в пределах куска нет (минифицированный файл —
+ * ровно этот случай), режется по месту. Суррогатная пара при этом не
+ * разделяется: иначе в чанк попал бы «половинный» символ.
+ *
+ * @param {string} text
+ * @param {Array<[number, number]>} spans
+ * @param {number} limit
+ * @returns {Array<[number, number]>}
+ */
+function boundSpans(text, spans, limit) {
+  /** @type {Array<[number, number]>} */
+  const out = [];
+  for (const span of spans) {
+    let [s, e] = span;
+    while (e - s > limit) {
+      let cut = s + limit;
+      // ищем пробел в последней четверти куска — дальше смысла нет
+      const floor = s + Math.floor(limit * 0.75);
+      let probe = cut;
+      while (probe > floor && !/\s/.test(text[probe - 1] ?? '')) probe--;
+      if (probe > floor) cut = probe;
+      // не разрывать суррогатную пару
+      const code = text.charCodeAt(cut);
+      if (code >= 0xdc00 && code <= 0xdfff) cut++;
+      out.push([s, cut]);
+      s = cut;
+    }
+    if (e > s) out.push([s, e]);
+  }
+  return out;
+}
+
+/**
  * Разбивает текст на чанки по целевому размеру с перекрытием.
  *
  * @param {string} text
@@ -131,18 +167,30 @@ export function chunkText(text, opts = {}) {
   }
   const effectiveOverlap = Math.min(overlap, Math.floor(effectiveTarget / 3));
 
+  // 🔴 ОДНО «ПРЕДЛОЖЕНИЕ» БЫВАЕТ РАЗМЕРОМ ВО ВЕСЬ ФАЙЛ: минифицированный
+  // CSS, JSON в одну строку, выгрузка без единой точки. Тогда чанк
+  // выходил ровно один, на весь документ, и эмбеддер падал с
+  //   RangeError: Maximum call stack size exceeded
+  //     at encode (transformers...) <- токенизатор, ДО усечения
+  // Поймано на настоящем styles.txt: 3 768 404 символа в одной строке,
+  // 1 чанк. Падение убивало всю индексацию, а не один файл.
+  //
+  // Усечение в модели тут не помогло бы вовсе: стек переполняется
+  // раньше, на токенизации. Границу обязан держать чанкер.
+  const bounded = boundSpans(text, sents, effectiveTarget);
+
   let i = 0;
   let ord = 0;
-  while (i < sents.length) {
-    const first = sents[i];
+  while (i < bounded.length) {
+    const first = bounded[i];
     if (!first) break;
     const start = first[0];
     let end = first[1];
     let j = i;
 
     // Набираем предложения, пока влезаем в target
-    while (j + 1 < sents.length) {
-      const next = sents[j + 1];
+    while (j + 1 < bounded.length) {
+      const next = bounded[j + 1];
       if (!next) break;
       if (next[1] - start > effectiveTarget) break;
       end = next[1];
@@ -174,7 +222,7 @@ export function chunkText(text, opts = {}) {
       ord++;
     }
 
-    if (j + 1 >= sents.length) break;
+    if (j + 1 >= bounded.length) break;
 
     // Откат на overlap символов назад — но минимум на одно предложение
     // вперёд, иначе цикл застрянет на длинном предложении.
@@ -188,7 +236,7 @@ export function chunkText(text, opts = {}) {
     let back = j;
     let acc = 0;
     while (back > i) {
-      const s = sents[back];
+      const s = bounded[back];
       if (!s) break;
       acc += s[1] - s[0];
       if (acc >= effectiveOverlap) break;
@@ -198,8 +246,8 @@ export function chunkText(text, opts = {}) {
     // Защита от повтора: если с новой позиции получится тот же самый
     // диапазон, что уже выдан, сдвигаемся дальше.
     i = nextI;
-    const peek = sents[i];
-    if (peek && peek[0] === start) i = Math.min(i + 1, sents.length);
+    const peek = bounded[i];
+    if (peek && peek[0] === start) i = Math.min(i + 1, bounded.length);
   }
 
   return out;

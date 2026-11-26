@@ -69,7 +69,10 @@ export async function ensureWorkspace(base = baseDir()): Promise<EnsureResult> {
   await mkdir(layout.searchesDir, { recursive: true });
 
   if (!existed) {
-    await writeFile(layout.registryFile, JSON.stringify({}, null, 2), 'utf8');
+    // Файл создаётся СРАЗУ С ПРАВИЛАМИ и значениями по умолчанию: пустой
+    // {} не подсказывал бы, что правила вообще существуют, и человек
+    // узнавал бы о них только из документации.
+    await saveKnowledgeBase(layout.registryFile, { ...DEFAULT_KB, filesProcessed: {} });
     // Подсказка внутри самой папки: пользователь откроет её через --open
     // и должен сразу понять, что делать.
     await writeFile(
@@ -91,6 +94,19 @@ export async function ensureWorkspace(base = baseDir()): Promise<EnsureResult> {
         'и править; при изменении оригинала она пересоздаётся.',
         '',
         'После добавления файлов запустите `ragana --index`.',
+        '',
+        '## Что не индексировать',
+        '',
+        'В `../knowledgebase.json` рядом с этой папкой:',
+        '',
+        '| поле | смысл |',
+        '|---|---|',
+        '| `excludeFileRegex` | регэксп по пути; совпало — файл пропускается |',
+        '| `excludeFileMoreXMb` | предел размера в МБ, `0` — без предела |',
+        '',
+        'Пример: `"\\\\.(css\\|min\\\\.js)$"` — не трогать стили и сборки.',
+        'Правило действует и задним числом: уже проиндексированное,',
+        'подпавшее под него, уйдёт из базы при следующем `--index`.',
       ].join('\n'),
       'utf8',
     );
@@ -99,27 +115,95 @@ export async function ensureWorkspace(base = baseDir()): Promise<EnsureResult> {
   return { layout, created: !existed };
 }
 
-// ---------- реестр ----------
+// ---------- knowledgebase.json: правила отбора + реестр ----------
 
 /** Относительный путь -> хэш содержимого. */
 export type Registry = Record<string, string>;
 
-export async function loadRegistry(file: string): Promise<Registry> {
-  try {
-    const text = await readFile(file, 'utf8');
-    const data = JSON.parse(text);
-    // Защита от повреждённого файла: пустой реестр означает полную
-    // переиндексацию, что безопаснее, чем падение.
-    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
-  } catch {
-    return {};
-  }
+/**
+ * Содержимое knowledgebase.json.
+ *
+ * Правила отбора лежат РЯДОМ С РЕЕСТРОМ, а не во флагах запуска: они
+ * относятся к базе знаний, а не к конкретному вызову, и должны
+ * действовать одинаково из CLI, TUI и MCP. Файл правится руками — он для
+ * этого и в JSON.
+ */
+export interface KnowledgeBase {
+  /**
+   * Регулярное выражение по относительному пути: совпало — файл не
+   * индексируется. Пустая строка = не исключать ничего.
+   * Например: "\\.(css|min\\.js)$|^черновики/"
+   */
+  excludeFileRegex: string;
+  /** Файлы крупнее указанного числа мегабайт пропускаются. 0 = без предела. */
+  excludeFileMoreXMb: number;
+  /** Что уже обработано: относительный путь -> хэш. */
+  filesProcessed: Registry;
 }
 
-export async function saveRegistry(file: string, reg: Registry): Promise<void> {
+export const DEFAULT_KB: Readonly<KnowledgeBase> = {
+  excludeFileRegex: '',
+  // 5 МБ: документ такого размера — уже не документ, а выгрузка. Предел
+  // виден и правится в самом файле, а не зашит в код.
+  excludeFileMoreXMb: 5,
+  filesProcessed: {},
+};
+
+/**
+ * Чтение knowledgebase.json с приведением к текущей форме.
+ *
+ * СТАРЫЙ ПЛОСКИЙ ФОРМАТ `{ "путь": "хэш" }` читается как filesProcessed:
+ * у файла уже есть пользователи, и потеря реестра означала бы для них
+ * полную переиндексацию на ровном месте.
+ *
+ * Повреждённый файл даёт значения по умолчанию, а не падение: полная
+ * переиндексация медленна, но корректна.
+ */
+export async function loadKnowledgeBase(file: string): Promise<KnowledgeBase> {
+  let data: unknown;
+  try {
+    data = JSON.parse(await readFile(file, 'utf8'));
+  } catch {
+    return { ...DEFAULT_KB, filesProcessed: {} };
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return { ...DEFAULT_KB, filesProcessed: {} };
+  }
+  const obj = data as Record<string, unknown>;
+
+  const processed = obj.filesProcessed === undefined
+    // Старый формат: весь объект — это реестр. Берём только строковые
+    // значения, чтобы мусор не попал в сравнение хэшей.
+    ? Object.fromEntries(
+      Object.entries(obj).filter(([, v]) => typeof v === 'string'),
+    ) as Registry
+    : (obj.filesProcessed && typeof obj.filesProcessed === 'object'
+      ? obj.filesProcessed as Registry
+      : {});
+
+  return {
+    excludeFileRegex: typeof obj.excludeFileRegex === 'string'
+      ? obj.excludeFileRegex : DEFAULT_KB.excludeFileRegex,
+    excludeFileMoreXMb: typeof obj.excludeFileMoreXMb === 'number'
+      && Number.isFinite(obj.excludeFileMoreXMb) && obj.excludeFileMoreXMb >= 0
+      ? obj.excludeFileMoreXMb : DEFAULT_KB.excludeFileMoreXMb,
+    filesProcessed: processed,
+  };
+}
+
+export async function saveKnowledgeBase(file: string, kb: KnowledgeBase): Promise<void> {
+  // Реестр сортируется ключами: файл правят руками и смотрят в git,
+  // а переставленные строки сделали бы diff нечитаемым.
   const sorted: Registry = {};
-  for (const k of Object.keys(reg).sort()) sorted[k] = reg[k]!;
-  await writeFile(file, JSON.stringify(sorted, null, 2), 'utf8');
+  for (const k of Object.keys(kb.filesProcessed).sort()) {
+    sorted[k] = kb.filesProcessed[k]!;
+  }
+  const out: KnowledgeBase = {
+    excludeFileRegex: kb.excludeFileRegex,
+    excludeFileMoreXMb: kb.excludeFileMoreXMb,
+    filesProcessed: sorted,
+  };
+  await writeFile(file, JSON.stringify(out, null, 2), 'utf8');
 }
 
 /** Хэш содержимого файла. */
@@ -278,6 +362,69 @@ export async function addLink(docsDir: string, target: string): Promise<AddedLin
   // На остальных системах параметр игнорируется.
   await symlink(abs, dest, isDir ? 'junction' : 'file');
   return { name, dest, target: abs, isDir, already: false };
+}
+
+export interface ExcludedFile {
+  rel: string;
+  /** Человекочитаемая причина — попадает в предупреждения индексации. */
+  reason: string;
+}
+
+export interface ExclusionResult {
+  keep: ScannedFile[];
+  skipped: ExcludedFile[];
+  /** Негодное правило: регэксп пишет человек, и опечатка в нём не повод падать. */
+  problem?: string;
+}
+
+/**
+ * Отсев файлов по правилам из knowledgebase.json.
+ *
+ * ЗАЧЕМ РАЗМЕР: на настоящем архиве попался styles.txt в 3.7 МБ одной
+ * строкой — 4292 фрагмента и около сорока минут эмбеддинга ради
+ * минифицированного CSS, в котором искать нечего.
+ *
+ * Отсеянные файлы просто не попадают в обход, поэтому ранее
+ * проиндексированные выглядят как исчезнувшие — их фрагменты уходят из
+ * базы сами, обычным путём удаления. То есть правило действует и задним
+ * числом, а не только на новые файлы.
+ */
+export function applyExclusions(
+  files: ScannedFile[], kb: KnowledgeBase,
+): ExclusionResult {
+  let re: RegExp | null = null;
+  let problem: string | undefined;
+  if (kb.excludeFileRegex) {
+    try {
+      re = new RegExp(kb.excludeFileRegex);
+    } catch (e) {
+      // Падать нельзя: из-за опечатки в одной строке файла человек
+      // лишился бы индексации целиком и без объяснения.
+      problem = `excludeFileRegex не является регулярным выражением `
+        + `(${JSON.stringify(kb.excludeFileRegex)}): ${(e as Error).message}`;
+    }
+  }
+  const limitBytes = kb.excludeFileMoreXMb > 0
+    ? kb.excludeFileMoreXMb * 1024 * 1024
+    : Infinity;
+
+  const keep: ScannedFile[] = [];
+  const skipped: ExcludedFile[] = [];
+  for (const f of files) {
+    if (re && re.test(f.rel)) {
+      skipped.push({ rel: f.rel, reason: 'excludeFileRegex' });
+      continue;
+    }
+    if (f.size > limitBytes) {
+      skipped.push({
+        rel: f.rel,
+        reason: `${(f.size / 1048576).toFixed(1)} МБ > ${kb.excludeFileMoreXMb} МБ`,
+      });
+      continue;
+    }
+    keep.push(f);
+  }
+  return { keep, skipped, ...(problem ? { problem } : {}) };
 }
 
 export interface RegistryDiff {

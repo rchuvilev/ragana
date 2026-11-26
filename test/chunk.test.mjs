@@ -174,3 +174,35 @@ test('короткий документ делится, а не остаётся
   assert.ok(chunks.length >= 3, `получилось всего ${chunks.length} чанков`);
   assert.deepEqual(verifyOffsets(POLICY, chunks), [], 'координаты целы');
 });
+
+test('🔴 файл БЕЗ границ предложений не даёт один гигантский чанк', () => {
+  // Настоящий случай: styles.txt в 3.7 МБ одной строкой, ни точки, ни
+  // перевода строки. Чанк выходил ровно один, на весь файл, и токенизатор
+  // падал с «Maximum call stack size exceeded» ДО всякого усечения,
+  // убивая всю индексацию.
+  // Содержимое РАЗНОРОДНОЕ: на однородном сработала бы защита от
+  // дубликатов, и тест проверял бы не то.
+  let text = '';
+  for (let i = 0; i < 50000; i++) text += String.fromCharCode(97 + (i % 26));
+  const chunks = chunkText(text, { path: 'min.css', target: 900, overlap: 150 });
+  assert.ok(chunks.length > 50, `чанков должно быть много, а вышло ${chunks.length}`);
+  for (const c of chunks) {
+    assert.ok(c.text.length <= 900, `чанк ${c.id} длиной ${c.text.length} > 900`);
+  }
+  // координаты остаются точными — иначе цитата покажет не тот текст
+  assert.deepEqual(verifyOffsets(text, chunks), []);
+});
+
+test('принудительный разрез не рвёт слова и суррогатные пары', () => {
+  const word = 'длинноеслово ';
+  const text = word.repeat(300);           // пробелы есть, слова целые
+  for (const c of chunkText(text, { target: 900, overlap: 150 })) {
+    assert.ok(!c.text.startsWith('о '), `слово разорвано: ${c.text.slice(0, 20)}`);
+  }
+  // эмодзи — суррогатная пара: половинка символа в чанке недопустима
+  const emoji = '🙂'.repeat(2000);
+  for (const c of chunkText(emoji, { target: 900, overlap: 150 })) {
+    assert.ok(!/[\uD800-\uDBFF]$/.test(c.text), 'чанк кончается половиной пары');
+    assert.ok(!/^[\uDC00-\uDFFF]/.test(c.text), 'чанк начинается половиной пары');
+  }
+});

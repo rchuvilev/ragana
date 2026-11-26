@@ -11,7 +11,10 @@
 
 import { C } from './colors.ts';
 import { RagStore } from './store.ts';
-import { addLink, writeSearchLog, type Layout } from './workspace.ts';
+import {
+  addLink, writeSearchLog, loadKnowledgeBase, saveKnowledgeBase,
+  type Layout,
+} from './workspace.ts';
 import type { Embedder } from './types.ts';
 
 /** Коды возврата — часть контракта для пайплайнов. */
@@ -143,6 +146,12 @@ export async function cmdIndex(ctx: CommandContext): Promise<number> {
     `фрагментов +${report.chunksAdded} -${report.chunksRemoved}, `
     + `время ${(report.tookMs / 1000).toFixed(1)} с`,
   ));
+  if (report.skipped > 0) {
+    console.log(C.dim(
+      `отсеяно правилами: ${report.skipped} `
+      + `(excludeFileRegex / excludeFileMoreXMb в knowledgebase.json)`,
+    ));
+  }
   // Предупреждения ограничены десятью: на большом архиве их могут быть
   // сотни, и они вытеснят с экрана сам результат
   for (const w of report.warnings.slice(0, 10)) console.log(C.y(`  ! ${w}`));
@@ -258,7 +267,10 @@ export async function cmdReset({ layout }: CommandContext): Promise<number> {
   await rm(layout.dbFile, { force: true });
   await rm(`${layout.dbFile}-wal`, { force: true });
   await rm(`${layout.dbFile}-shm`, { force: true });
-  await Bun.write(layout.registryFile, '{}\n');
+  // Сбрасывается только список обработанного: правила отбора — настройка
+  // базы знаний, а не состояние индекса, и терять их при --reset нельзя.
+  const kb = await loadKnowledgeBase(layout.registryFile);
+  await saveKnowledgeBase(layout.registryFile, { ...kb, filesProcessed: {} });
   console.log(C.g('индекс сброшен') + C.dim(' (документы не тронуты)'));
   return EXIT.ok;
 }

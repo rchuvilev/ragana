@@ -22,8 +22,9 @@ import {
   parseAnchors, anchorAt, kindOf, type MediaPolicy,
 } from './extract.ts';
 import {
-  scanDocs, hashFile, loadRegistry, saveRegistry, diffRegistry,
-  describeDiff, type Layout, type Registry,
+  scanDocs, hashFile, loadKnowledgeBase, saveKnowledgeBase, applyExclusions,
+  diffRegistry, describeDiff, DEFAULT_KB,
+  type Layout, type Registry, type KnowledgeBase,
 } from './workspace.ts';
 import { RagStore } from './store.ts';
 import { Cooccurrence } from './cooccurrence.ts';
@@ -46,6 +47,8 @@ export interface IndexReport {
   same: number;
   chunksAdded: number;
   chunksRemoved: number;
+  /** Сколько файлов отсеяно правилами из knowledgebase.json. */
+  skipped: number;
   warnings: string[];
   summary: string;
   tookMs: number;
@@ -94,6 +97,15 @@ export async function runIndex(
   // Словарь совместной встречаемости строится ИЗ КОРПУСА — он заменяет
   // захардкоженные правила расширения, покрывавшие лишь 50% запросов.
   const cooc = new Cooccurrence(layout.dbFile);
+  // Реестр объявлен СНАРУЖИ try, потому что сохраняется и в finally.
+  let kb: KnowledgeBase = { ...DEFAULT_KB, filesProcessed: {} };
+  // Тот же объект, что kb.filesProcessed: правки реестра уходят в kb,
+  // и сохранять достаточно kb.
+  let registry: Registry = kb.filesProcessed;
+  // 🔴 Без этого флага падение ДО чтения реестра (обход папки, хэши)
+  // заставило бы finally записать пустой {} поверх настоящего реестра —
+  // то есть ошибка на одном файле стирала бы историю всей индексации.
+  let registryLoaded = false;
 
   try {
     // Смена модели обесценивает все векторы: они из другого пространства.
@@ -108,8 +120,26 @@ export async function runIndex(
     }
     store.setMeta('model', modelKey);
 
+    // Правила читаются ДО обхода: отсеянные файлы не надо даже хэшировать.
+    kb = await loadKnowledgeBase(layout.registryFile);
+    registry = kb.filesProcessed;
+    registryLoaded = true;
+
     onProgress?.({ phase: 'scan', done: 0, total: 0, note: 'обход папки' });
-    const files = await scanDocs(layout.docsDir);
+    const scanned = await scanDocs(layout.docsDir);
+    const { keep: files, skipped, problem } = applyExclusions(scanned, kb);
+
+    if (problem) warnings.push(problem);
+    if (skipped.length > 0) {
+      // Молчаливый пропуск читался бы как «проиндексировано всё»,
+      // поэтому отсев всегда виден — с примерами, но без простыни.
+      const sample = skipped.slice(0, 3)
+        .map((s) => `${s.rel} (${s.reason})`).join('; ');
+      warnings.push(
+        `пропущено по правилам из knowledgebase.json: ${skipped.length} — ${sample}`
+        + (skipped.length > 3 ? ' …' : ''),
+      );
+    }
 
     const current = new Map<string, string>();
     for (let i = 0; i < files.length; i++) {
@@ -120,8 +150,28 @@ export async function runIndex(
       });
     }
 
-    const registry = await loadRegistry(layout.registryFile);
     const diff = diffRegistry(current, registry);
+
+    /**
+     * Сохранение реестра ПО ХОДУ РАБОТЫ.
+     *
+     * 🔴 РАНЬШЕ ОН ПИСАЛСЯ ТОЛЬКО В КОНЦЕ, и падение на 45% означало, что
+     * час работы пропал: чанки-то уже лежали в базе, но знания о том,
+     * какие файлы обработаны, не оставалось, и следующий запуск начинал
+     * с нуля. То же самое давало Ctrl+C — а индексация идёт десятками
+     * минут, то есть прерывают её регулярно.
+     *
+     * Не чаще раза в секунду: на архиве в 50 000 файлов реестр весит
+     * мегабайты, и запись после КАЖДОГО документа дала бы сотни гигабайт
+     * лишнего ввода-вывода ради той же секунды защищённой работы.
+     * Поэтому при убийстве процесса теряется не больше секунды.
+     */
+    let lastSaved = 0;
+    const persist = async (force = false): Promise<void> => {
+      if (!force && Date.now() - lastSaved < 1000) return;
+      await saveKnowledgeBase(layout.registryFile, kb);
+      lastSaved = Date.now();
+    };
 
     // Удаление: сначала чанки из базы, затем расшифровка, затем ключ.
     let chunksRemoved = 0;
@@ -144,122 +194,140 @@ export async function runIndex(
       const file = byRel.get(rel);
       if (!file) continue;
 
-      const report = (phase: Progress['phase'], note?: string) =>
-        onProgress?.({
-          phase, done: i, total: toIndex.length, file: rel,
-          ...(note ? { note } : {}),
-          ...(eta.estimate(toIndex.length) !== undefined
-            ? { etaSec: eta.estimate(toIndex.length)! } : {}),
-        });
-
-      report('extract', 'расшифровка');
-
-      // 1. Текст: либо сам файл, либо его MD-расшифровка
-      let sourceText: string;
-      let mdPath: string | null = null;
-      let method = 'как есть';
-      let units = 1;
-
-      if (needsTranscript(rel)) {
-        const res = await extractToMarkdown(file.abs, {
-          ocrLanguages, ocrEngine, media, asrModel,
-          onProgress: (n) => report('extract', n),
-        });
-        for (const w of res.warnings) warnings.push(`${rel}: ${w}`);
-        if (res.markdown.trim().length === 0) {
-          // Нечего индексировать — но файл ЗАПОМИНАЕТСЯ в реестре, иначе
-          // каждый запуск заново пытался бы его расшифровать.
-          registry[rel] = current.get(rel)!;
-          eta.tick();
-          continue;
-        }
-        mdPath = transcriptPath(file.abs);
-        await mkdir(dirname(mdPath), { recursive: true });
-        await writeFile(mdPath, res.markdown, 'utf8');
-        sourceText = res.markdown;
-        method = res.method;
-        units = res.units;
-      } else {
-        sourceText = await Bun.file(file.abs).text();
-      }
-
-      // 2. Чанкинг с привязкой координат.
+      // 🔴 ОДИН БИТЫЙ ФАЙЛ НЕ ДОЛЖЕН РОНЯТЬ ЧАСОВУЮ ИНДЕКСАЦИЮ. Так
+      // и случилось на настоящем архиве: минифицированный styles.txt
+      // уронил эмбеддер, и всё, что успели обработать до него,
+      // пришлось бы считать заново.
       //
-      // 🔴 Индексируется ТЕЛО расшифровки, а не весь MD. Первая версия
-      // брала файл целиком, и в выдачу попадали фрагменты вида
-      // «<!-- расшифровка ragana --> # скан.png - источник: /путь/...»,
-      // то есть служебная шапка конкурировала с реальным содержимым.
-      // Якоря при этом считаются по ПОЛНОМУ тексту, иначе координаты
-      // съедут на длину шапки.
-      report('chunk', 'разбиение');
-      const anchors = parseAnchors(sourceText);
-      const bodyFrom = anchors.length > 0 ? anchors[0]!.offset : 0;
-      const rawChunks = chunkText(sourceText.slice(bodyFrom), {
-        path: rel, target: chunkTarget, overlap: chunkOverlap,
-      }).map((c: any) => ({
-        ...c,
-        // возвращаем смещения в систему координат полного файла
-        start: c.start + bodyFrom,
-        end: c.end + bodyFrom,
-      }));
+      // Сбойный файл НЕ попадает в реестр, то есть будет повторён на
+      // следующем запуске, а причина видна в предупреждениях. Битые
+      // координаты при этом по-прежнему не могут дать неверную цитату:
+      // файл просто не индексируется вовсе.
+      try {
+        const report = (phase: Progress['phase'], note?: string) =>
+          onProgress?.({
+            phase, done: i, total: toIndex.length, file: rel,
+            ...(note ? { note } : {}),
+            ...(eta.estimate(toIndex.length) !== undefined
+              ? { etaSec: eta.estimate(toIndex.length)! } : {}),
+          });
 
-      const bad = verifyOffsets(sourceText, rawChunks);
-      if (bad.length > 0) {
-        // Битые координаты обязаны падать сразу: иначе всплывут неверной
-        // цитатой через месяц, и причину будет не найти.
-        throw new Error(`битые координаты в ${rel}: ${bad[0]}`);
+        report('extract', 'расшифровка');
+
+        // 1. Текст: либо сам файл, либо его MD-расшифровка
+        let sourceText: string;
+        let mdPath: string | null = null;
+        let method = 'как есть';
+        let units = 1;
+
+        if (needsTranscript(rel)) {
+          const res = await extractToMarkdown(file.abs, {
+            ocrLanguages, ocrEngine, media, asrModel,
+            onProgress: (n) => report('extract', n),
+          });
+          for (const w of res.warnings) warnings.push(`${rel}: ${w}`);
+          if (res.markdown.trim().length === 0) {
+            // Нечего индексировать — но файл ЗАПОМИНАЕТСЯ в реестре, иначе
+            // каждый запуск заново пытался бы его расшифровать.
+            registry[rel] = current.get(rel)!;
+            await persist();
+            eta.tick();
+            continue;
+          }
+          mdPath = transcriptPath(file.abs);
+          await mkdir(dirname(mdPath), { recursive: true });
+          await writeFile(mdPath, res.markdown, 'utf8');
+          sourceText = res.markdown;
+          method = res.method;
+          units = res.units;
+        } else {
+          sourceText = await Bun.file(file.abs).text();
+        }
+
+        // 2. Чанкинг с привязкой координат.
+        //
+        // 🔴 Индексируется ТЕЛО расшифровки, а не весь MD. Первая версия
+        // брала файл целиком, и в выдачу попадали фрагменты вида
+        // «<!-- расшифровка ragana --> # скан.png - источник: /путь/...»,
+        // то есть служебная шапка конкурировала с реальным содержимым.
+        // Якоря при этом считаются по ПОЛНОМУ тексту, иначе координаты
+        // съедут на длину шапки.
+        report('chunk', 'разбиение');
+        const anchors = parseAnchors(sourceText);
+        const bodyFrom = anchors.length > 0 ? anchors[0]!.offset : 0;
+        const rawChunks = chunkText(sourceText.slice(bodyFrom), {
+          path: rel, target: chunkTarget, overlap: chunkOverlap,
+        }).map((c: any) => ({
+          ...c,
+          // возвращаем смещения в систему координат полного файла
+          start: c.start + bodyFrom,
+          end: c.end + bodyFrom,
+        }));
+
+        const bad = verifyOffsets(sourceText, rawChunks);
+        if (bad.length > 0) {
+          // Битые координаты обязаны падать сразу: иначе всплывут неверной
+          // цитатой через месяц, и причину будет не найти.
+          throw new Error(`битые координаты в ${rel}: ${bad[0]}`);
+        }
+
+        // 🔴 Заголовки-якоря ВЫРЕЗАЮТСЯ из текста фрагмента: чанкер видит
+        // их как обычные строки, и в выдачу утекали обрывки вида «1]»
+        // (заголовок разрезало границей чанка). Координата при этом уже
+        // извлечена в anchors, так что информация не теряется — она
+        // переезжает из текста в поля page/label.
+        const stripAnchors = (t: string): string =>
+          t.replace(/^#{1,6} \[[^\]]*\]\s*$/gm, '')
+           .replace(/^\s*\d+\]\s*$/gm, '')   // хвост разрезанного заголовка
+           .replace(/\n{3,}/g, '\n\n')
+           .trim();
+
+        const chunks: Chunk[] = rawChunks.map((c: any) => {
+          const a = anchorAt(anchors, c.start);
+          return {
+            id: c.id, path: rel, ord: c.ord, text: stripAnchors(c.text),
+            start: c.start, end: c.end,
+            ...(a?.page !== undefined ? { page: a.page } : {}),
+            ...(a?.startSec !== undefined ? { startSec: a.startSec } : {}),
+            ...(a?.endSec !== undefined ? { endSec: a.endSec } : {}),
+            ...(a?.label !== undefined ? { label: a.label } : {}),
+          };
+        });
+
+        // Фрагменты, от которых после вырезания якорей ничего не осталось,
+        // выбрасываются: пустая цитата хуже отсутствия цитаты.
+        const kept = chunks.filter((c) => c.text.length >= 20);
+
+        // 3. Векторизация пачками по 24 — размер выбран замером
+        // (1 текст 227 мс, 12 -> 130, 24 -> 139, 48 -> 128 мс/текст)
+        const BATCH = 24;
+        const vectors: Float32Array[] = [];
+        for (let b = 0; b < kept.length; b += BATCH) {
+          const slice = kept.slice(b, b + BATCH);
+          report('embed', `${Math.min(b + BATCH, kept.length)}/${kept.length}`);
+          const vecs = await embedder.embed(slice.map((c) => asPassage(c.text)));
+          vectors.push(...vecs);
+        }
+
+        report('store', 'запись');
+        store.putChunks(rel, kept, vectors);
+        for (const c of kept) cooc.add(c.text);
+        store.putFile({
+          rel, hash: current.get(rel)!, size: file.size, mtime: file.mtime,
+          kind: kindOf(rel), method, units,
+          chunks: kept.length, indexedAt: Date.now(),
+        });
+
+        registry[rel] = current.get(rel)!;
+        // Файл обработан и его чанки уже в базе — закрепляем это в
+        // реестре сразу, а не через час, в конце обхода.
+        await persist();
+        chunksAdded += kept.length;
+        eta.tick();
+      } catch (e) {
+        warnings.push(`${rel}: ${(e as Error).message}`);
+        eta.tick();
       }
-
-      // 🔴 Заголовки-якоря ВЫРЕЗАЮТСЯ из текста фрагмента: чанкер видит
-      // их как обычные строки, и в выдачу утекали обрывки вида «1]»
-      // (заголовок разрезало границей чанка). Координата при этом уже
-      // извлечена в anchors, так что информация не теряется — она
-      // переезжает из текста в поля page/label.
-      const stripAnchors = (t: string): string =>
-        t.replace(/^#{1,6} \[[^\]]*\]\s*$/gm, '')
-         .replace(/^\s*\d+\]\s*$/gm, '')   // хвост разрезанного заголовка
-         .replace(/\n{3,}/g, '\n\n')
-         .trim();
-
-      const chunks: Chunk[] = rawChunks.map((c: any) => {
-        const a = anchorAt(anchors, c.start);
-        return {
-          id: c.id, path: rel, ord: c.ord, text: stripAnchors(c.text),
-          start: c.start, end: c.end,
-          ...(a?.page !== undefined ? { page: a.page } : {}),
-          ...(a?.startSec !== undefined ? { startSec: a.startSec } : {}),
-          ...(a?.endSec !== undefined ? { endSec: a.endSec } : {}),
-          ...(a?.label !== undefined ? { label: a.label } : {}),
-        };
-      });
-
-      // Фрагменты, от которых после вырезания якорей ничего не осталось,
-      // выбрасываются: пустая цитата хуже отсутствия цитаты.
-      const kept = chunks.filter((c) => c.text.length >= 20);
-
-      // 3. Векторизация пачками по 24 — размер выбран замером
-      // (1 текст 227 мс, 12 -> 130, 24 -> 139, 48 -> 128 мс/текст)
-      const BATCH = 24;
-      const vectors: Float32Array[] = [];
-      for (let b = 0; b < kept.length; b += BATCH) {
-        const slice = kept.slice(b, b + BATCH);
-        report('embed', `${Math.min(b + BATCH, kept.length)}/${kept.length}`);
-        const vecs = await embedder.embed(slice.map((c) => asPassage(c.text)));
-        vectors.push(...vecs);
-      }
-
-      report('store', 'запись');
-      store.putChunks(rel, kept, vectors);
-      for (const c of kept) cooc.add(c.text);
-      store.putFile({
-        rel, hash: current.get(rel)!, size: file.size, mtime: file.mtime,
-        kind: kindOf(rel), method, units,
-        chunks: kept.length, indexedAt: Date.now(),
-      });
-
-      registry[rel] = current.get(rel)!;
-      chunksAdded += kept.length;
-      eta.tick();
     }
 
     // Актуализируем хэши неизменившихся: реестр мог отстать, если
@@ -267,7 +335,7 @@ export async function runIndex(
     for (const rel of diff.same) registry[rel] = current.get(rel)!;
 
     cooc.flush();
-    await saveRegistry(layout.registryFile, registry);
+    await persist(true);
     onProgress?.({ phase: 'done', done: toIndex.length, total: toIndex.length });
 
     return {
@@ -276,10 +344,17 @@ export async function runIndex(
       removed: diff.removed.length,
       same: diff.same.length,
       chunksAdded, chunksRemoved, warnings,
+      skipped: skipped.length,
       summary: describeDiff(diff),
       tookMs: Date.now() - t0,
     };
   } finally {
+    // Реестр закрепляется ДАЖЕ ПРИ ПАДЕНИИ: чанки обработанных файлов уже
+    // в базе, и терять знание о них из-за ошибки на одном документе
+    // означало бы считать всё заново.
+    if (registryLoaded) {
+      await saveKnowledgeBase(layout.registryFile, kb).catch(() => {});
+    }
     cooc.close();
     store.close();
   }
