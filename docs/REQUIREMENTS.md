@@ -71,7 +71,6 @@ paths outside.
 | `--projects` | list the projects |
 | `--project <name>` | work in one (creates it), remembered |
 | `--rm-project <name>` | delete one with everything in it |
-| `--serve` | the resident searcher |
 | `--context <prompt>` | the context block, for a pipe |
 | `--hook` | the Claude Code prompt hook (stdin → stdout) |
 | `--install claude` | write the hooks into `.claude/settings.json` |
@@ -233,20 +232,32 @@ the entire search. Our part is to make the judgement cheap.
 Two layers:
 
 1. **Automatic.** A `UserPromptSubmit` hook attaches excerpts to every
-   prompt. `SessionStart` starts the daemon while the developer is
-   still typing, so the first prompt meets a warm one.
+   prompt, searching in its own process.
 2. **On demand.** The same index over MCP (`search_documents`,
    `index_status`), so the model can ask again in its own words.
 
-### The daemon
+### Why every call is cold
 
-Searching on every prompt is only affordable with the model and the
-vectors already in memory. Measured on 20 510 chunks: model 812 ms,
-index 490 ms, query 41 ms, cosine over the whole corpus 8 ms — **1398
-ms cold against 8 ms warm**. `ragana --serve` holds both behind a
-per-project socket (`$TMPDIR/ragana-<hash>.sock`), exits after 30
-minutes of idleness, and rereads the index when the indexer stamps a
-new generation.
+A resident daemon was built first, measured, and removed. Searching on
+every prompt is cheap with the model and the vectors already in memory
+— 8 ms against 1.4 s — but the memory is the catch:
+
+| | time | peak memory |
+|---|---|---|
+| model + ONNX WASM runtime | 0.56 s | 1.6 GB |
+| + the index of 20 510 chunks | 1.37 s | 2.4 GB |
+
+**The 2.4 GB is the cost of one search, not of the daemon.** A cold
+call peaks at the same figure and gives it back; a daemon holds it
+between prompts. Holding 2.4 GB resident all day to save 1.4 s per
+prompt was the worse trade, so ~400 lines of socket, idle timer and
+per-project process were deleted.
+
+What survives is `src/session.ts`: one search path for `--search`,
+`--context`, `--hook` and MCP, with reuse INSIDE a process. An MCP
+server is long-lived by nature, so it builds the index once — two
+searches in one session cost the same 1.29 s as one, measured — and
+rebuilds only when the indexer stamps a new generation.
 
 ### The block
 
@@ -303,7 +314,7 @@ for them.
 ### The hook's contract
 
 Its only exit code is 0 and its only failure mode is silence. No index,
-no daemon, a deadline of 800 ms exceeded, nothing found — all of them
-print nothing and exit 0; the reason goes to `<project>/hook.log`,
-because stdout **is** the model's context. A hook that blocks a prompt
-is a worse defect than one that misses it.
+nothing found, a crash — all of them print nothing and exit 0; the
+reason goes to `<project>/hook.log`, because stdout **is** the model's
+context. A prompt shorter than eight characters is not searched at all:
+it is an acknowledgement, and 1.4 s is too much to spend on "ок".

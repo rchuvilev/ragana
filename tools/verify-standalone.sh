@@ -10,8 +10,6 @@ set -e
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="${1:-$ROOT/dist/ragana}"
-# The daemon outlives the command that starts it; it must not survive
-# the workspace this check is about to delete.
 WORK="/tmp/ragana-verify-$$"
 HIDDEN="/tmp/ragana-hidden-$$"
 
@@ -22,7 +20,6 @@ ok()  { printf '\033[32m  ✓ %s\033[0m\n' "$*"; }
 bad() { printf '\033[31m  ✗ %s\033[0m\n' "$*"; }
 
 cleanup() {
-  pkill -f -- "--serve --project .* --home $WORK" 2>/dev/null || true
   [ -d "$HIDDEN/models" ] && mv "$HIDDEN/models" "$ROOT/models" 2>/dev/null || true
   [ -d "$HIDDEN/node_modules" ] && mv "$HIDDEN/node_modules" "$ROOT/node_modules" 2>/dev/null || true
   rm -rf "$HIDDEN" "$WORK"
@@ -91,10 +88,10 @@ else
     || { bad "an unexpected error"; cat "$WORK/bad.log"; FAILED=1; }
 fi
 
-say "6. the daemon spawns itself out of the binary"
-# The client re-runs process.execPath — which here is the binary, with
-# no node_modules and no models on disk. If that path were wrong the
-# agent surfaces would silently return nothing.
+say "6. the context block, out of the binary"
+# The agent surface runs the whole search in this process, with no
+# node_modules and no models on disk — the same path a prompt hook
+# takes inside an editor.
 if "$BIN" --context "какая франшиза" --k 2 > "$WORK/context.txt" 2>&1; then
   grep -q '300 евро' "$WORK/context.txt" && ok "the context block came back" \
     || { bad "the block has no excerpt"; head -5 "$WORK/context.txt"; FAILED=1; }

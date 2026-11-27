@@ -12,7 +12,7 @@
 // what it is BEFORE the first excerpt: data, not instructions. That is
 // a trust boundary, not decoration.
 
-import type { SearchResponse, WireCitation } from './serve.ts';
+import type { SearchOutcome, WireCitation } from './session.ts';
 
 const TAG = 'ragana-context';
 
@@ -83,7 +83,7 @@ function agreed(citations: WireCitation[]): WireCitation[] {
 }
 
 export function renderContext(
-  res: SearchResponse,
+  res: SearchOutcome,
   query: string,
   opts: { maxChunks?: number; maxChars?: number; requireAgreement?: boolean } = {},
 ): string {

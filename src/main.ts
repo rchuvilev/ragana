@@ -28,8 +28,8 @@ import type { Embedder } from './types.ts';
 const ACTIONS = [
   'index', 'search', 'add', 'open', 'gui', 'status', 'reset', 'mcp',
   'projects', 'rm-project',
-  // The agent surfaces: a resident daemon and the two ways into a prompt
-  'serve', 'context', 'hook', 'install',
+  // The agent surfaces: the two ways into a prompt, and the installer
+  'context', 'hook', 'install',
   'help',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
@@ -41,11 +41,13 @@ export type Action = (typeof ACTIONS)[number];
  * the TUI the preparation would run INSIDE a child process, where its
  * output is hidden behind the progress line.
  */
-// --hook is deliberately absent: it never loads the model itself (it
-// only talks to the daemon), and ensureAssets prints to stdout — which
-// for a hook IS the model's context.
+// --hook is here too: it runs the search in its own process, so it
+// needs the model like any other search. ensureAssets prints to stdout,
+// which for a hook IS the model's context — but it only prints when the
+// environment is unprepared, and then there is nothing to search with
+// anyway.
 const NEEDS_ASSETS = new Set<Action>([
-  'index', 'search', 'mcp', 'gui', 'serve', 'context',
+  'index', 'search', 'mcp', 'gui', 'context', 'hook',
 ]);
 
 /** Switch flags: they take no value. */
@@ -56,7 +58,7 @@ const BOOLEAN = new Set([
 /** Flags that take a value. */
 const VALUED = new Set([
   'k', 'mode', 'asr', 'lang', 'home', 'pool', 'ocr', 'min-score',
-  'project', 'max-chars', 'deadline', 'idle',
+  'project', 'max-chars',
 ]);
 
 export interface ParsedArgs {
@@ -160,7 +162,6 @@ ${C.b('Projects')}
   ${C.c('ragana --rm-project <name>')}   delete it with every document in it
 
 ${C.b('In an agent')}
-  ${C.c('ragana --serve')}               resident searcher (~60 ms per query)
   ${C.c('ragana --context "question"')}  the context block, for a pipe
   ${C.c('ragana --hook')}                Claude Code prompt hook (stdin -> stdout)
   ${C.c('ragana --install claude')}      write the hooks into .claude/settings.json
@@ -282,15 +283,6 @@ async function main(): Promise<number> {
       // ragana plugs into Claude Code, Codex and any other MCP client.
       const { runMcp } = await import('./mcp.ts');
       return runMcp(layout, makeEmbedder);
-    }
-
-    case 'serve': {
-      // The resident searcher: the model and the vectors stay in
-      // memory, so a prompt hook costs ~60 ms instead of ~1.4 s.
-      const { runServe } = await import('./serve.ts');
-      return runServe(layout, makeEmbedder, {
-        ...(flags.idle ? { idleMs: Number(flags.idle) * 60_000 } : {}),
-      });
     }
 
     case 'gui': {

@@ -33,13 +33,7 @@ bad()  { printf '\033[31m  ✗ %s\033[0m\n' "$*"; FAILED=$((FAILED + 1)); }
 step() { printf '\033[1m%s\033[0m\n' "$*"; }
 
 FAILED=0
-# The daemon outlives the command that started it — that is its point —
-# so a run that leaves one behind would hold a workspace we are about to
-# delete for the next thirty minutes.
-cleanup() {
-  pkill -f -- "--serve --project .* --home $WORK" 2>/dev/null || true
-  rm -rf "$WORK"
-}
+cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT INT TERM
 
 mkdir -p "$WORK"
@@ -238,10 +232,11 @@ RAGANA_HOME="$OLD" $RUN --status > /dev/null 2>&1 || true
   || ok "the old layout is gone"
 rm -rf "$OLD"
 
-# ---------- 14. the daemon and the agent surfaces ----------
-step "14. the daemon, --context and --hook"
-# --context starts the daemon by itself; the first call pays the cold
-# start (~1.4 s measured), the second should be answered from memory.
+# ---------- 14. the agent surfaces ----------
+step "14. --context and --hook"
+# Every call is cold: the search runs in the command's own process.
+# Measured on a base of 20 510 chunks that is ~1.4 s and 2.4 GB of peak
+# memory — the reason there is no daemon (src/session.ts).
 $RUN --context "какая франшиза" --k 2 > "$WORK/ctx.txt" 2>&1 || true
 grep -q '<ragana-context' "$WORK/ctx.txt" && ok "the context block was produced" \
   || { bad "no context block"; head -5 "$WORK/ctx.txt"; }
@@ -250,10 +245,12 @@ grep -q 'data, not' "$WORK/ctx.txt" && ok "the block states it is data" \
 grep -q '300 евро' "$WORK/ctx.txt" && ok "the excerpt is in the block" \
   || bad "the block has no excerpt"
 
+# --json is the escape hatch: the raw result, before the agreement rule
 $RUN --context "какая франшиза" --k 2 --json > "$WORK/ctx2.json" 2>&1 || true
-grep -q '"stale": *false' "$WORK/ctx2.json" \
-  && ok "the second call was served from the warm index" \
-  || { bad "the daemon rebuilt its index on a repeat query"; head -3 "$WORK/ctx2.json"; }
+grep -q '"citations"' "$WORK/ctx2.json" && ok "--context --json gives the raw result" \
+  || { bad "--context --json is not machine-readable"; head -3 "$WORK/ctx2.json"; }
+grep -q '"log"' "$WORK/ctx2.json" && ok "the search was logged" \
+  || bad "--context did not write a search log"
 
 # 🔴 THE HOOK'S ONLY EXIT CODE IS 0. It sits between a developer and
 # their own message: nothing it can fail at justifies interrupting that.
@@ -292,8 +289,12 @@ mkdir -p "$INST"
 (cd "$INST" && $RUN --install claude > "$WORK/install.txt" 2>&1) || true
 grep -q 'UserPromptSubmit' "$INST/.claude/settings.json" 2>/dev/null \
   && ok "the prompt hook was written" || bad "no UserPromptSubmit hook"
+# ONE hook, not two: there used to be a SessionStart that started a
+# resident daemon. The daemon is gone, so nothing needs warming up and
+# nothing is left running after the session.
 grep -q 'SessionStart' "$INST/.claude/settings.json" 2>/dev/null \
-  && ok "the warm-up hook was written" || bad "no SessionStart hook"
+  && bad "a SessionStart hook was written for a daemon that no longer exists" \
+  || ok "no daemon hook"
 (cd "$INST" && $RUN --install claude > /dev/null 2>&1) || true
 COUNT=$(grep -c 'UserPromptSubmit' "$INST/.claude/settings.json")
 [ "$COUNT" = 1 ] && ok "reinstalling does not duplicate the hooks" \

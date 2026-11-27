@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { renderContext } from '../src/context.ts';
-import type { SearchResponse, WireCitation } from '../src/serve.ts';
+import type { SearchOutcome, WireCitation } from '../src/session.ts';
 
 const cite = (over: Partial<WireCitation> = {}): WireCitation => ({
   path: 'insurance/policy.pdf',

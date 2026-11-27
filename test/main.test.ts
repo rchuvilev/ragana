@@ -42,10 +42,15 @@ describe('parseArgs: the agent surfaces', () => {
     expect(a.flags.k).toBe('3');
   });
 
-  test('--hook and --serve take no argument', () => {
+  test('--hook takes no argument', () => {
     expect(parseArgs(['--hook']).action).toBe('hook');
-    expect(parseArgs(['--serve', '--project', 'work']).action).toBe('serve');
-    expect(parseArgs(['--serve', '--project', 'work']).flags.project).toBe('work');
+    expect(parseArgs(['--hook', '--project', 'work']).flags.project).toBe('work');
+  });
+
+  test('--serve is gone and is reported as unknown', () => {
+    // The daemon was removed; a leftover hook calling it must fail
+    // loudly rather than silently start the TUI.
+    expect(parseArgs(['--serve']).unknown).toEqual(['--serve']);
   });
 
   test('--install takes one target', () => {

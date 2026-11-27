@@ -54,8 +54,8 @@ test('dropping a vocabulary that was never built is harmless', async () => {
   store.close();
 });
 
-test('the generation the daemon watches survives a reopen', async () => {
-  // src/serve.ts keys its freshness on this value, so it has to be a
+test('the generation a long-lived process watches survives a reopen', async () => {
+  // src/session.ts keys its freshness on this value, so it has to be a
   // plain persisted string and nothing cleverer.
   const file = await dbPath();
   const store = new RagStore(file, 4);

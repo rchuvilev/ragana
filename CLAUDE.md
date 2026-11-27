@@ -36,7 +36,7 @@ node test/eval.mjs --dir ~/Documents   # search quality on a labelled set
 ```
 
 **Bun is the ONLY runtime for shipped code.** The binary, the npx
-package, the TUI, MCP and the daemon all run on it: one store
+package, the TUI and MCP all run on it: one store
 (`bun:sqlite`), one indexing path, one search path, no second
 implementation of anything. It sits in `dependencies`, so
 `node_modules/.bin/bun` exists and npm scripts run through the project's
@@ -211,49 +211,52 @@ process-wide one would disable the default behaviour for every other
 command: a search that never checks the flag would simply stop dying on
 SIGTERM, and the cancel would hang instead of cancelling.
 
-## The daemon and the agent surfaces
+## The agent surfaces
 
 The point of the whole tool is to feed context to a working model, and
 the hook that does it runs on **every** prompt a developer types. The
-numbers that shaped the design, measured on 20 510 chunks / 977 files:
+numbers, measured on 20 510 chunks / 977 files:
 
-| operation | time |
-|---|---|
-| loading the E5 model | 812 ms |
-| reading the index with vectors (30 MB) | 490 ms |
-| embedding the query | 41 ms cold, 23 ms warm |
-| brute-force cosine over the whole corpus | 8 ms |
-| **cold process, ready to answer** | **1398 ms** |
-| **warm daemon, one query** | **8 ms** |
+| operation | time | peak memory |
+|---|---|---|
+| loading the E5 model + ONNX WASM | 560 ms | **1.6 GB** |
+| + reading the index with vectors (30 MB) | 1370 ms | **2.4 GB** |
+| embedding the query | 41 ms | |
+| brute-force cosine over the whole corpus | 8 ms | |
 
-`ragana --serve` (`src/serve.ts`) keeps the model and the vectors in
-memory behind a per-project unix socket. The protocol is one line of
-JSON in, one line out, one operation — not HTTP and not JSON-RPC,
-because the socket has exactly one consumer. `src/client.ts` connects or
-spawns a daemon and gives up on a deadline; `src/mcp.ts` and
-`--context`/`--hook` are all clients of it. MCP used to rebuild the
-in-memory index on every `tools/call`.
+**Every call is cold: there is no daemon.** One was built and measured
+first — a per-project unix socket, the model and the vectors held in
+memory, 8 ms per query instead of 1.4 s. It was deleted, and the reason
+is the memory column: the 2.4 GB is the cost of ONE search, not of the
+daemon. A cold call peaks at exactly the same figure and gives it back;
+a daemon holds it between prompts. Trading 1.4 s per prompt for 2.4 GB
+resident was the worse deal, and ~400 lines of socket, idle timer,
+stale-file recovery and per-project process went with it.
 
-**The socket's path IS the registry of running daemons**:
-`$TMPDIR/ragana-<sha1(base+project)>.sock`. A hash, because a unix
-socket path is capped at 104 bytes on macOS.
+`src/session.ts` is what remains: one search path shared by `--search`,
+`--context`, `--hook` and MCP. It also keeps the one piece of the
+daemon that was worth having — **reuse inside a process**. An MCP
+server is long-lived by nature, so it builds the index once and
+rebuilds only on a new generation; two `tools/call` searches cost the
+same 1.29 s as one, measured.
 
 🔴 **Freshness keys on an index generation, not on file times.** The
 mtime of `ragana-db.sqlite` never moves (WAL), and watching the `-wal`
-made the daemon rebuild on EVERY request — 880 ms apiece — because the
-embedding cache (`src/cache.ts`) shares the same database and writes the
-query's vector on every search. The daemon was invalidating itself. So
-`runIndex` stamps `meta.generation` at the end of a run, and the daemon
-compares that plus the file's inode (which changes when `--reset`
-recreates it).
+made a long-lived process rebuild on EVERY request — 880 ms apiece —
+because the embedding cache (`src/cache.ts`) shares the same database
+and writes the query's vector on every search. The process was
+invalidating itself. So `runIndex` stamps `meta.generation` at the end
+of a run, and `SearchSession` compares that.
 
 🔴 **The hook's only exit code is 0 and its only failure mode is
 silence.** It sits between a developer and their own message: no index,
-no daemon, a timeout, nothing found — all of them print nothing and
-exit 0, and the reason goes to `<project>/hook.log`, because stdout IS
-the model's context. `--install claude` writes two hooks: `SessionStart`
-starts the daemon while the user is still typing, `UserPromptSubmit`
-asks it with an 800 ms deadline.
+nothing found, a crash — all of them print nothing and exit 0, and the
+reason goes to `<project>/hook.log`, because stdout IS the model's
+context. `--install claude` writes ONE hook, `UserPromptSubmit`, with a
+15-second timeout — generous because the search runs in the hook's own
+process. A prompt shorter than 8 characters is skipped without
+searching: it is an acknowledgement, and 1.4 s is too much to spend on
+"ок".
 
 **The block itself** (`src/context.ts`) states that it is data and not
 instructions before the first excerpt — a document can contain a

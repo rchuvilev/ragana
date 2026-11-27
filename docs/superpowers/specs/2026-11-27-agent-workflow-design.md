@@ -146,7 +146,33 @@ The npx path has no OCR and no media: `tesseract`, `ffmpeg` and the
 rest are external programs. A scan with no text layer is an explicit
 refusal naming what is missing, never a silent skip.
 
-## The daemon
+## The daemon — built, measured, removed
+
+> 🔴 **Superseded on the same day.** Everything below was implemented
+> and worked: 1398 ms cold against 8 ms warm, measured. Then the memory
+> was measured too, and it decided the question:
+>
+> | | time | peak memory |
+> |---|---|---|
+> | model + ONNX WASM runtime | 0.56 s | 1.6 GB |
+> | + the index of 20 510 chunks | 1.37 s | 2.4 GB |
+>
+> **The 2.4 GB is the cost of one search, not of the daemon** — a cold
+> call peaks at exactly the same figure and then gives it back, while a
+> daemon holds it between prompts. On the user's decision the daemon
+> was deleted and every call is cold: ~1.4 s per prompt, nothing
+> resident, and ~400 lines of socket, idle timer, stale-file recovery
+> and per-project process gone with it.
+>
+> What survives is `src/session.ts` — one search path for `--search`,
+> `--context`, `--hook` and MCP, with reuse INSIDE a process. That
+> keeps the one thing the daemon was really needed for: an MCP server
+> is long-lived by nature, so two searches in one session cost the same
+> 1.29 s as one instead of 2.8 s.
+>
+> The section is kept rather than deleted: the measurements are the
+> reason the current design looks the way it does, and a future reader
+> proposing a daemon deserves to find them.
 
 ```
 ragana serve [--project <name>] [--idle <minutes>]

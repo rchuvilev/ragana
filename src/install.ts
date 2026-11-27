@@ -4,10 +4,11 @@
 // content, so it is MERGED rather than written: an installer that
 // overwrites somebody's settings is remembered for years.
 //
-// Two hooks, and the first one is what makes the second cheap:
-//   SessionStart     starts the daemon, paying the ~1.4 s cold start
-//                    while the developer is still typing
-//   UserPromptSubmit asks it, with an 800 ms deadline
+// ONE hook. There used to be a second, SessionStart, which started a
+// resident daemon so the prompt hook could answer in 8 ms instead of
+// 1.4 s. The daemon is gone (src/session.ts records why: the 2.4 GB it
+// held is the cost of one search, not of the daemon), so there is
+// nothing to warm up and nothing to leave running.
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -57,8 +58,11 @@ export async function installClaude(
     added.push(event);
   };
 
-  add('SessionStart', `${opts.command} --serve --project ${opts.project}${where} &`);
-  add('UserPromptSubmit', `${opts.command} --hook --project ${opts.project}${where}`, 5);
+  // The timeout is in seconds and generous on purpose: the search runs
+  // in the hook's own process and takes ~1.4 s on a base of twenty
+  // thousand chunks — 5 s would be cutting it fine on a cold
+  // filesystem, and a hook killed mid-run just means no context.
+  add('UserPromptSubmit', `${opts.command} --hook --project ${opts.project}${where}`, 15);
 
   await writeFile(file, JSON.stringify(settings, null, 2) + '\n', 'utf8');
   return { file, added };

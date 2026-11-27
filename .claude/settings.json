@@ -1,22 +1,12 @@
 {
   "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/Users/stiltsoft_rchuvilev/Documents/own/ragana/node_modules/bun/bin/bun.exe run /Users/stiltsoft_rchuvilev/Documents/own/ragana/src/main.ts --serve --project default --home /Users/stiltsoft_rchuvilev/Documents/own/ragana &"
-          }
-        ]
-      }
-    ],
     "UserPromptSubmit": [
       {
         "hooks": [
           {
             "type": "command",
             "command": "/Users/stiltsoft_rchuvilev/Documents/own/ragana/node_modules/bun/bin/bun.exe run /Users/stiltsoft_rchuvilev/Documents/own/ragana/src/main.ts --hook --project default --home /Users/stiltsoft_rchuvilev/Documents/own/ragana",
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }

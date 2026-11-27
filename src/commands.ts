@@ -12,9 +12,10 @@
 import { C } from './colors.ts';
 import { RagStore } from './store.ts';
 import {
-  addLink, listLinks, writeSearchLog, loadKnowledgeBase, saveKnowledgeBase,
+  addLink, listLinks, loadKnowledgeBase, saveKnowledgeBase,
   layoutOf, scanDocs, type Layout,
 } from './workspace.ts';
+import { SearchSession } from './session.ts';
 import {
   DEFAULT_PROJECT, listProjects, saveProjects, validateProjectName,
 } from './projects.ts';
@@ -22,16 +23,8 @@ import { toolStatus } from './tools.ts';
 import { assetStatus, REMOTE_MODEL } from './setup.ts';
 import type { Embedder } from './types.ts';
 
-/**
- * How many citations go into searches/*.json regardless of --k.
- *
- * The log is not the output: it is read later, by hand or by another
- * tool, and there a wider net costs nothing while a missing hit cannot
- * be recovered — the search would have to be run again. Fifty is a
- * bound rather than a wish: without one, a query over a large base
- * would drag the whole ranked list into the file.
- */
-export const LOG_CITATIONS = 50;
+/** Re-exported for the callers that used to import it from here. */
+export { LOG_CITATIONS } from './session.ts';
 
 /** Exit codes — part of the contract for pipelines. */
 export const EXIT = {
@@ -391,9 +384,9 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
     return EXIT.badUsage;
   }
 
-  const store = new RagStore(layout.dbFile, 384);
+  const session = new SearchSession(layout, makeEmbedder);
   try {
-    if (store.chunkCount() === 0) {
+    if (session.chunkCount() === 0) {
       console.error(C.y('the index is empty — run ragana --index first'));
       return EXIT.emptyIndex;
     }
@@ -407,44 +400,18 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
       if (!quiet) renderProgress(p);
     };
 
-    // Measured on a real base: the model 684 ms, reading the chunks plus
-    // building the index 1333 ms, the search itself 28 ms. Two seconds
-    // of silence read as a hang, which is what the phases are for.
-    report({ phase: 'model', done: 0, total: 0 });
-    const embedder = await makeEmbedder(layout.dbFile);
-    const { Searcher, sourceOf } = await import('./search.ts');
-    const searcher = new Searcher(store, embedder, (done, total) => {
-      report({ phase: 'load', done, total });
-    });
-    searcher.setDocsDir(layout.docsDir);
-
-    // The corpus vocabulary is opt-in: on a small corpus it MAKES
-    // ranking WORSE (measured: MRR 0.89 -> 0.85), because the statistics
-    // cannot tell a term from a function word.
-    if (flags.cooc) {
-      const { Cooccurrence } = await import('./cooccurrence.ts');
-      searcher.setCooccurrence(new Cooccurrence(layout.dbFile));
-    }
-
     const k = Number(flags.k ?? 5);
-    // The search runs once for the WIDER of the two numbers: the log
-    // takes up to LOG_CITATIONS, the output takes k. Running it twice
-    // would pay for the query embedding twice over.
-    const res = await searcher.search(prompt, {
-      onProgress: () => report({ phase: 'query', done: 0, total: 0 }),
-      k: Math.max(k, LOG_CITATIONS),
+    const out = await session.search(prompt, {
+      k,
       expand: flags['no-expand'] !== true,
       mode: str(flags.mode, 'hybrid') as 'hybrid' | 'vector' | 'lexical',
+      cooc: flags.cooc === true,
+      onProgress: report,
       ...(flags['min-score'] ? { minScore: Number(flags['min-score']) } : {}),
     });
-    const shown = res.citations.slice(0, k);
+    const res = out.result;
+    const shown = out.citations;
     report({ phase: 'done', done: 1, total: 1 });
-
-    const logFile = await writeSearchLog(
-      layout.searchesDir, prompt,
-      res.citations.slice(0, LOG_CITATIONS)
-        .map((c) => ({ path: sourceOf(c.chunk), text: c.chunk.text })),
-    );
 
     if (flags.json) {
       console.log(JSON.stringify({
@@ -453,17 +420,8 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
         queries: res.queries,
         added: res.added,
         tookMs: res.tookMs,
-        log: logFile,
-        citations: shown.map((c) => ({
-          path: c.chunk.path,
-          label: c.chunk.label ?? null,
-          page: c.chunk.page ?? null,
-          startSec: c.chunk.startSec ?? null,
-          endSec: c.chunk.endSec ?? null,
-          score: c.score,
-          via: c.via,
-          text: c.chunk.text,
-        })),
+        log: out.log,
+        citations: shown,
       }, null, 2));
       return shown.length > 0 ? EXIT.ok : EXIT.notFound;
     }
@@ -480,8 +438,9 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
       return EXIT.notFound;
     }
 
+    const { sourceOf } = await import('./search.ts');
     console.log();
-    shown.forEach((c, i) => {
+    res.citations.slice(0, shown.length).forEach((c, i) => {
       const via = c.via === 'hybrid' ? C.g('both')
         : c.via === 'lexical' ? C.y('words') : C.c('meaning');
       console.log(
@@ -492,7 +451,7 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
       console.log();
     });
     console.log(C.dim(
-      `${shown.length} citations in ${res.tookMs} ms · ${logFile}`
+      `${shown.length} citations in ${res.tookMs} ms · ${out.log}`
       + (res.citations.length > shown.length
         ? ` (${res.citations.length} in the log)` : ''),
     ));
@@ -501,24 +460,20 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
     }
     return EXIT.ok;
   } finally {
-    store.close();
+    session.close();
   }
 }
 
 // ---------- the agent surfaces ----------
 
 /**
- * How long a prompt may be delayed by the hook.
+ * Below this a prompt is an acknowledgement ("ok", "go on"), not a
+ * question.
  *
- * 🔴 A HOOK RUNS BEFORE EVERY MESSAGE A DEVELOPER TYPES. Measured: a
- * cold process needs ~1.4 s (model 812 ms + index 490 ms), a warm
- * daemon ~60 ms. Past this deadline we print nothing — missing one
- * prompt's worth of context is a far smaller defect than making every
- * prompt wait for an index that happens to be cold.
+ * It matters more than it looks: every prompt that passes this line
+ * costs ~1.4 s and 2.4 GB of peak memory, because the search runs in
+ * this very process (see src/session.ts for why there is no daemon).
  */
-const HOOK_DEADLINE_MS = 800;
-
-/** Below this a prompt is an acknowledgement ("ok", "go on"), not a question. */
 const MIN_PROMPT_CHARS = 8;
 
 /**
@@ -527,36 +482,48 @@ const MIN_PROMPT_CHARS = 8;
  *   ragana --context "question" | …
  */
 export async function cmdContext(
-  { layout, flags }: CommandContext, prompt: string,
+  { layout, flags, makeEmbedder }: CommandContext, prompt: string,
 ): Promise<number> {
   if (!prompt) {
     console.error(C.r('a query is required: ragana --context "your question"'));
     return EXIT.badUsage;
   }
-  const { askDaemon } = await import('./client.ts');
   const { renderContext } = await import('./context.ts');
-  const k = Number(flags.k ?? 5);
-  const res = await askDaemon(layout, {
-    op: 'search',
-    query: prompt,
-    k,
-    ...(flags['min-score'] ? { minScore: Number(flags['min-score']) } : {}),
-  });
-  if (!res) {
-    console.error(C.y('the local search service did not answer'));
-    return EXIT.error;
+  const session = new SearchSession(layout, makeEmbedder);
+  try {
+    if (session.chunkCount() === 0) {
+      console.error(C.y('the index is empty — run ragana --index first'));
+      return EXIT.emptyIndex;
+    }
+    const k = Number(flags.k ?? 5);
+    const out = await session.search(prompt, {
+      k,
+      ...(flags['min-score'] ? { minScore: Number(flags['min-score']) } : {}),
+    });
+
+    if (flags.json) {
+      // The raw result, unfiltered: --json is the escape hatch for a
+      // caller that wants to judge the weak leads itself.
+      console.log(JSON.stringify({
+        project: out.project,
+        query: prompt,
+        tookMs: out.tookMs,
+        log: out.log,
+        citations: out.citations,
+      }, null, 2));
+      return out.citations.length > 0 ? EXIT.ok : EXIT.notFound;
+    }
+
+    const block = renderContext(out, prompt, {
+      maxChunks: k,
+      ...(flags['max-chars'] ? { maxChars: Number(flags['max-chars']) } : {}),
+    });
+    if (!block) return EXIT.notFound;
+    console.log(block);
+    return EXIT.ok;
+  } finally {
+    session.close();
   }
-  if (flags.json) {
-    console.log(JSON.stringify(res, null, 2));
-    return res.citations.length > 0 ? EXIT.ok : EXIT.notFound;
-  }
-  const block = renderContext(res, prompt, {
-    maxChunks: k,
-    ...(flags['max-chars'] ? { maxChars: Number(flags['max-chars']) } : {}),
-  });
-  if (!block) return EXIT.notFound;
-  console.log(block);
-  return EXIT.ok;
 }
 
 /**
@@ -570,7 +537,10 @@ export async function cmdContext(
  *
  * The event's JSON arrives on stdin.
  */
-export async function cmdHook({ layout, flags }: CommandContext): Promise<number> {
+export async function cmdHook(
+  { layout, flags, makeEmbedder }: CommandContext,
+): Promise<number> {
+  let session: SearchSession | null = null;
   try {
     const raw = await new Response(Bun.stdin.stream()).text();
     let prompt: string;
@@ -582,15 +552,15 @@ export async function cmdHook({ layout, flags }: CommandContext): Promise<number
     prompt = prompt.trim();
     if (prompt.length < MIN_PROMPT_CHARS) return EXIT.ok;
 
-    const { askDaemon } = await import('./client.ts');
     const { renderContext } = await import('./context.ts');
     const k = Number(flags.k ?? 5);
-    const res = await askDaemon(layout, { op: 'search', query: prompt, k }, {
-      timeoutMs: Number(flags.deadline ?? HOOK_DEADLINE_MS),
-    });
-    if (!res) return EXIT.ok;
+    session = new SearchSession(layout, makeEmbedder);
+    // An empty index costs nothing to check and saves the 1.4 s the
+    // model would otherwise take to load for no answer.
+    if (session.chunkCount() === 0) return EXIT.ok;
 
-    const block = renderContext(res, prompt, { maxChunks: k });
+    const out = await session.search(prompt, { k });
+    const block = renderContext(out, prompt, { maxChunks: k });
     if (block) process.stdout.write(block + '\n');
     return EXIT.ok;
   } catch (e) {
@@ -599,6 +569,8 @@ export async function cmdHook({ layout, flags }: CommandContext): Promise<number
       `${new Date().toISOString()} ${(e as Error).message}\n`,
     ).catch(() => { /* even the log is best-effort here */ });
     return EXIT.ok;
+  } finally {
+    session?.close();
   }
 }
 

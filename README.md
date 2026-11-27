@@ -127,10 +127,11 @@ ragana --install claude   # SessionStart + UserPromptSubmit into .claude/setting
 The prompt hook attaches excerpts to **every** message, labelled as
 data rather than instructions, with a coordinate and a score on each —
 and the working model decides which of them answer the question. That
-is affordable only because `ragana --serve` keeps the model and the
-vectors in memory: **1398 ms cold, 8 ms warm**, measured on 20 510
-chunks. The hook's only exit code is 0; when it has nothing, it stays
-silent instead of delaying the prompt.
+costs ~1.4 s per prompt on a base of 20 510 chunks — the whole search
+runs in the hook's own process. A resident daemon was built first and
+deleted: it answered in 8 ms but held **2.4 GB**, which turned out to
+be the cost of one search rather than of the daemon. The hook's only
+exit code is 0; when it has nothing to say, it stays silent.
 
 For anything else, the common denominator is MCP over stdio:
 

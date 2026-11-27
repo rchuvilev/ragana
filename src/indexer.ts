@@ -382,7 +382,7 @@ export async function runIndex(
 
     cooc.flush();
     await persist(true);
-    // The generation the resident searcher watches (src/serve.ts). It
+    // The generation a long-lived process watches (src/session.ts). It
     // is stamped HERE, at the end of a run, because indexing is the
     // only event that changes what is searched — the embedding cache
     // shares this database and writes on every query, so anything

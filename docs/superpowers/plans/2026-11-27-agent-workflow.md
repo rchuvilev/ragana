@@ -2291,6 +2291,23 @@ git commit -m "Docs: projects, the daemon, the agent surfaces and the single-run
 Written after execution, because a plan that disagrees with the code is
 worse than no plan.
 
+**Reversed by measurement:**
+- **The daemon was removed** (Tasks 9-11), after it was built, shipped
+  and used. It worked — 8 ms against 1.4 s — but peak memory told the
+  rest of the story: the model plus the ONNX WASM runtime costs 1.6 GB
+  and the index another 0.8 GB, and **a cold call peaks at the same
+  2.4 GB**. The daemon was not spending that memory, it was holding it
+  between prompts. On the user's decision every call is cold now;
+  `src/serve.ts`, `src/client.ts` and `test/serve.test.ts` are gone,
+  and `src/session.ts` carries the one search path for `--search`,
+  `--context`, `--hook` and MCP. Reuse inside a long-lived process
+  survives, which is what MCP actually needed: two searches in one
+  session cost 1.29 s, the same as one.
+- **`--install claude` writes one hook, not two.** There is nothing to
+  warm up, so `SessionStart` went with the daemon; the
+  `UserPromptSubmit` timeout rose from 5 s to 15 s because the search
+  now runs in the hook's own process.
+
 **Corrected by a defect:**
 - **The block needed an automatic relevance gate** (Task 12), found by
   installing the hooks and firing real prompts at them. `minScore`
