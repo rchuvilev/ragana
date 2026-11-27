@@ -51,8 +51,11 @@ describe('renderContext', () => {
     // An RRF score of 0.02 is a TOP hit, but next to the 0.811 cosine
     // threshold it reads as junk. Which arm matched is the fact that
     // actually separates a strong hit from a weak one.
-    expect(renderContext(res([cite({ via: 'lexical' })]), 'q')).toContain('words only');
-    expect(renderContext(res([cite({ via: 'vector' })]), 'q')).toContain('meaning');
+    // Single-arm hits only reach a prompt when the agreement rule is
+    // off — on an explicit search, where the label does its work.
+    const raw = { requireAgreement: false };
+    expect(renderContext(res([cite({ via: 'lexical' })]), 'q', raw)).toContain('words only');
+    expect(renderContext(res([cite({ via: 'vector' })]), 'q', raw)).toContain('meaning');
     expect(renderContext(res([cite({ via: 'hybrid' })]), 'q')).toContain('meaning+words');
   });
 
@@ -96,6 +99,38 @@ describe('renderContext', () => {
     const out = renderContext(res([cite({ path: 'notes.txt', label: null, page: null })]), 'q');
     expect(out).toContain('notes.txt');
     expect(out).not.toContain('· null');
+  });
+
+  test('only what both arms agreed on reaches a prompt', () => {
+    // 🔴 MEASURED ON A REAL BASE of 20 510 chunks: "запусти тесты" and
+    // "airspeed velocity of an unladen swallow" each produced five
+    // citations and ~3 KB of context, none of which any arm agreed on.
+    // A hybrid search always returns something — BM25 ranks the whole
+    // corpus, and a nearest neighbour exists for nonsense too.
+    const noise = [
+      cite({ path: 'junk-a.md', via: 'lexical', score: 0.0164 }),
+      cite({ path: 'junk-b.md', via: 'vector', score: 0.0161 }),
+    ];
+    expect(renderContext(res(noise), 'run the tests')).toBe('');
+
+    const mixed = [
+      cite({ path: 'real.md', via: 'hybrid', score: 0.031 }),
+      ...noise,
+    ];
+    const out = renderContext(res(mixed), 'q');
+    expect(out).toContain('real.md');
+    expect(out).not.toContain('junk-a.md');
+    expect(out).not.toContain('junk-b.md');
+    // What was dropped is still in the log, and the block says so
+    expect(out).toContain('2 more matches');
+  });
+
+  test('an explicit search is not filtered', () => {
+    // --search, MCP and --context --json: there somebody asked, and a
+    // weak lead is worth seeing.
+    const noise = [cite({ path: 'weak.md', via: 'lexical', score: 0.0164 })];
+    expect(renderContext(res(noise), 'q', { requireAgreement: false }))
+      .toContain('weak.md');
   });
 
   test('the query cannot close the block', () => {

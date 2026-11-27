@@ -50,21 +50,58 @@ const attr = (s: string): string =>
     { '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[ch] ?? ch
   ));
 
+/**
+ * The automatic relevance check: both arms of the search have to agree.
+ *
+ * 🔴 WITHOUT IT THE HOOK ATTACHED ~3 KB TO EVERY PROMPT, measured on a
+ * real base of 20 510 chunks:
+ *
+ *   "какие правила код-ревью…"   5 citations, 5 agreed   — relevant
+ *   "запусти тесты"              5 citations, 0 agreed   — noise
+ *   "airspeed velocity of an
+ *    unladen swallow"            5 citations, 0 agreed   — noise
+ *
+ * The reason is structural: a hybrid search ALWAYS returns something,
+ * because BM25 ranks the whole corpus and the nearest neighbour exists
+ * for nonsense too. The junk is recognisable by its score — 0.0164 is
+ * exactly 1/(60+1), the RRF value of a rank-1 hit found by ONE arm —
+ * while a real hit scores ~0.031 because the embedder and BM25 both
+ * ranked it.
+ *
+ * So the block injected unasked into a prompt carries only what both
+ * methods agreed on. An explicit search (--search, MCP, --context
+ * --json) is unaffected: there a person or a model asked, and a weak
+ * lead is worth seeing.
+ *
+ * ⚠️ IT PRESUMES HYBRID MODE — the only mode the hook and --context
+ * run in. In --mode vector or lexical nothing can ever be 'hybrid', so
+ * a caller adding those must pass requireAgreement: false, or the block
+ * will always be empty.
+ */
+function agreed(citations: WireCitation[]): WireCitation[] {
+  return citations.filter((c) => c.via === 'hybrid');
+}
+
 export function renderContext(
   res: SearchResponse,
   query: string,
-  opts: { maxChunks?: number; maxChars?: number } = {},
+  opts: { maxChunks?: number; maxChars?: number; requireAgreement?: boolean } = {},
 ): string {
   // Nothing above the threshold means NO BLOCK, not an empty one: an
   // empty block is a token spent to say nothing, on every prompt.
   if (res.citations.length === 0) return '';
+
+  const citations = opts.requireAgreement === false
+    ? res.citations
+    : agreed(res.citations);
+  if (citations.length === 0) return '';
 
   const maxChunks = Math.max(1, opts.maxChunks ?? MAX_CHUNKS);
   const maxChars = Math.max(200, opts.maxChars ?? MAX_CHARS);
 
   const kept: string[] = [];
   let used = 0;
-  for (const c of res.citations.slice(0, maxChunks)) {
+  for (const c of citations.slice(0, maxChunks)) {
     const how = VIA[c.via] ?? c.via;
     const body = `[${kept.length + 1}] ${how} ${c.score.toFixed(3)} · `
       + `${c.path}${coordinate(c)}\n${c.text}`;

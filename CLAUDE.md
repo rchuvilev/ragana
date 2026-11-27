@@ -264,6 +264,25 @@ number alone is misleading, and "words only" versus "meaning+words" is
 what lets the model discount a weak match. Nothing found means no block
 at all, never an empty one.
 
+🔴 **Only what BOTH arms agreed on is injected** (`via === 'hybrid'`).
+A hybrid search always returns something — BM25 ranks the whole corpus
+and a nearest neighbour exists for nonsense — so without this the hook
+attached ~3 KB to every prompt. Measured on the real base:
+
+| prompt | before | after |
+|---|---|---|
+| "какие правила код-ревью…" | 5 citations | 5 citations |
+| "запусти тесты" | 4 citations | **nothing** |
+| "airspeed velocity of an unladen swallow" | 5 citations | **nothing** |
+
+The junk is recognisable by its score: 0.0164 is exactly 1/(60+1), the
+RRF value of a rank-1 hit found by ONE arm, while a real hit reaches
+~0.031 because both arms ranked it. The rule applies ONLY to the
+automatic path (`--hook`, `--context`): `--search`, MCP and `--context
+--json` show weak leads, because there somebody asked. It presumes
+hybrid mode — a caller adding `--mode vector` must pass
+`requireAgreement: false` or get an empty block every time.
+
 ## What is easy to break
 
 - **`npm run typecheck` does not check `src/`.** In `tsconfig.json`

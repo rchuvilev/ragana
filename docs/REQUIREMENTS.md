@@ -273,6 +273,33 @@ than silently dropped. Nothing above the threshold produces **no block
 at all** — an empty one is a token spent to say nothing, on every
 prompt.
 
+### The automatic relevance check
+
+The user's condition was that results be checked for relevance, and the
+model does the judging. But the model cannot judge what it should never
+have been shown: a hybrid search **always** returns something, because
+BM25 ranks the whole corpus and a nearest neighbour exists for nonsense
+too. Measured with the hook installed on a real base of 20 510 chunks,
+every prompt received about 3 KB — including "run the tests" and a
+question about the airspeed velocity of an unladen swallow.
+
+The discriminator is in the data already: a junk hit scores 0.0164,
+which is exactly 1/(60+1) — the RRF value of a rank-1 hit found by ONE
+arm — while a real hit reaches ~0.031 because the embedder and BM25
+both ranked it. So **the automatically injected block carries only what
+both arms agreed on**. After the rule, the same prompts:
+
+| prompt | citations |
+|---|---|
+| "какие правила код-ревью…" | 5 |
+| "почини падение теста в src/serve.ts" | 2 |
+| "запусти тесты" | — |
+| "airspeed velocity of an unladen swallow" | — |
+
+An explicit search is never filtered: `--search`, MCP and `--context
+--json` show the weak leads, because there a person or a model asked
+for them.
+
 ### The hook's contract
 
 Its only exit code is 0 and its only failure mode is silence. No index,

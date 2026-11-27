@@ -2292,6 +2292,12 @@ Written after execution, because a plan that disagrees with the code is
 worse than no plan.
 
 **Corrected by a defect:**
+- **The block needed an automatic relevance gate** (Task 12), found by
+  installing the hooks and firing real prompts at them. `minScore`
+  guards the vector arm only, so a hybrid search returned five
+  citations and ~3 KB for "запусти тесты" and for a question about
+  swallows. Fixed by injecting only what both arms agreed on
+  (`via === 'hybrid'`); explicit searches stay unfiltered.
 - **Freshness is not a `stat()` on the mtime** (Task 9). The database's
   mtime never moves under WAL, and watching the `-wal` made the daemon
   rebuild on every request — 880 ms apiece — because the embedding

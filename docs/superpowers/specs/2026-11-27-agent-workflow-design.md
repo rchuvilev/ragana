@@ -239,6 +239,15 @@ Four properties, each load-bearing:
 Nothing found above `minScore` means **no block at all** — not an empty
 one. An empty block is a token spent to say nothing, every prompt.
 
+> 🔴 Added after installing the hooks and testing on real prompts.
+> `minScore` turned out not to be the gate it reads as: it applies to
+> the vector arm, while BM25 ranks the whole corpus, so EVERY prompt
+> got about 3 KB of context — "run the tests" included. The junk is
+> recognisable by its score (0.0164 = 1/(60+1), a rank-1 hit found by
+> one arm) against ~0.031 for a hit both arms ranked. The automatic
+> block therefore carries only what **both arms agreed on**; an
+> explicit search is unfiltered, because there somebody asked.
+
 ## Surfaces
 
 **Claude Code.** `ragana install claude [--project X]` writes two hooks

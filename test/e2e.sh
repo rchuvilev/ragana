@@ -270,6 +270,21 @@ HOOK2=$?
   && ok "a short prompt produces silence" \
   || { bad "a short prompt was not ignored (code $HOOK2)"; head -3 "$WORK/hook2.txt"; }
 
+# 🔴 A HYBRID SEARCH ALWAYS RETURNS SOMETHING: BM25 ranks the whole
+# corpus, so nonsense gets citations too. Measured on a real base, the
+# hook attached ~3 KB to EVERY prompt, including "run the tests". Only
+# what both arms agreed on reaches a prompt now.
+printf '{"prompt":"какая квазимодокракозябра у нас водится"}' \
+  | $RUN --hook > "$WORK/hook3.txt" 2>&1
+[ ! -s "$WORK/hook3.txt" ] && ok "a question the base cannot answer attaches nothing" \
+  || { bad "noise was attached to the prompt"; head -5 "$WORK/hook3.txt"; }
+
+# The same query through --search still shows the weak leads: there a
+# person asked, and the automatic filter would be censorship.
+$RUN --search "какая франшиза" --json > "$WORK/s6.json" 2>&1 || true
+grep -q '300 евро' "$WORK/s6.json" && ok "an explicit search is not filtered" \
+  || bad "the agreement rule leaked into --search"
+
 # ---------- 15. installing the hooks ----------
 step "15. ragana --install claude"
 INST="$WORK/project"
