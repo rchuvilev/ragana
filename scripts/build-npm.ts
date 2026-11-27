@@ -1,91 +1,81 @@
 #!/usr/bin/env bun
 // Building the npm package: bun scripts/build-npm.ts -> dist-npm/
 //
-// The package contains FOUR binaries plus a launcher that picks the
-// right one by platform — the same approach as in
-// claude-plugin-grimoire.
+// ⚠️ THIS USED TO SHIP BINARIES — four of them at ~520 MB each, about
+// 2 GB in total, which this very script warned was "indecent for npm".
+// It now ships the SOURCES and lets npm install bun, which is the only
+// runtime the shipped code uses anyway. The package is a few hundred
+// KB; the embedding model (113 MB) is fetched by ensureAssets() on the
+// first command that needs it.
 //
-// ⚠️ THE SIZE: four binaries of ~520 MB each = ~2 GB. For npm that is
-// beyond reasonable (the package limit is 2 GB, but even 500 MB is
-// already indecent). So by default ONE platform is built — the current
-// one — and the full set only with the --all flag, for distribution
-// through GitHub Releases.
+// The binaries have not gone anywhere — they are what
+// scripts/build-desktop.ts produces, for GitHub Releases.
 
-import { chmod, mkdir } from 'node:fs/promises';
+import { chmod, cp, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import {
-  TARGETS, ROOT, C, say, mb, version, ensureVendor, freshDist, compile, copy,
-} from './common.ts';
+import { ROOT, C, say, mb, version, freshDist, copy } from './common.ts';
 
-const all = process.argv.includes('--all');
 const ver = await version();
-await ensureVendor();
-
-say(`building the npm package -> dist-npm${all ? ' (every platform)' : ' (the current platform)'}`);
+say('building the npm package -> dist-npm (sources + bun as a dependency)');
 const dist = await freshDist('dist-npm');
-await mkdir(join(dist, 'bin'), { recursive: true });
 
-// The binaries' names carry the platform so the launcher finds them
-// without guessing.
-const BINARIES: Record<string, string> = {
-  'mac:intel': 'ragana-darwin-x64',
-  'mac:silicon': 'ragana-darwin-arm64',
-  win: 'ragana-win32-x64.exe',
-  linux: 'ragana-linux-x64',
-};
-
-function currentTargetId(): string {
-  if (process.platform === 'win32') return 'win';
-  if (process.platform === 'darwin') {
-    return process.arch === 'arm64' ? 'mac:silicon' : 'mac:intel';
-  }
-  return 'linux';
+// What the program is: src/ needs core/ and types/; templates/ holds
+// the launcher and the files the plugin build reads.
+for (const dir of ['src', 'core', 'types']) {
+  await cp(join(ROOT, dir), join(dist, dir), { recursive: true });
+}
+// tools/ carries setup-model.sh, which ensureAssets() reaches for when
+// the model is missing — without it the package can never prepare
+// itself on a user's machine.
+await mkdir(join(dist, 'tools'), { recursive: true });
+for (const file of ['setup-model.sh', 'vendor.sh', 'setup-tools.sh']) {
+  await copy(join(ROOT, 'tools', file), join(dist, 'tools', file));
 }
 
-const ids = all ? Object.keys(TARGETS) : [currentTargetId()];
-let total = 0;
-
-for (const id of ids) {
-  const target = TARGETS[id]!;
-  const name = BINARIES[id]!;
-  console.log(C.dim(`  ${id} -> bin/${name}`));
-  const built = await compile(
-    { ...target, binary: join('bin', name) }, dist,
-  );
-  if (!name.endsWith('.exe')) await chmod(built.path, 0o755);
-  total += built.bytes;
-  console.log(`    ${mb(built.bytes)}`);
-}
-
-// --- the launcher ---
-// Copied from templates/: writing JS as a string inside TypeScript is a
-// sure way to get a bug that only shows up for the user.
+// The launcher is copied from templates/ rather than written as a
+// string inside TypeScript: that is a sure way to get a bug that only
+// shows up for the user.
 await copy(join(ROOT, 'templates', 'launcher-npm.js'), join(dist, 'launcher.js'));
 await chmod(join(dist, 'launcher.js'), 0o755);
+await copy(join(ROOT, 'README.md'), join(dist, 'README.md'));
 
-// --- package.json ---
 await Bun.write(join(dist, 'package.json'), JSON.stringify({
   name: 'ragana',
   version: ver,
-  description: 'Local RAG over your documents: citations with a page number and a timecode. Everything inside a single file.',
-  keywords: ['rag', 'search', 'embeddings', 'ocr', 'offline', 'local', 'cli'],
+  description: 'Local RAG over your documents: citations with a page number and a timecode, '
+    + 'and a prompt hook that feeds them to Claude Code.',
+  keywords: ['rag', 'search', 'embeddings', 'ocr', 'offline', 'local', 'cli', 'mcp', 'claude'],
   license: 'MIT',
   author: 'hexstack',
   repository: { type: 'git', url: 'git+https://github.com/hexstack-apps/ragana.git' },
   homepage: 'https://github.com/hexstack-apps/ragana#readme',
+  // 🔴 "type": "module" is what makes launcher.js an ES module — see the
+  // comment in templates/launcher-npm.js. Do not drop it to "fix" an
+  // import error; fix the import.
+  type: 'module',
   bin: { ragana: './launcher.js' },
-  files: ['launcher.js', 'bin/', 'README.md', 'REQUIREMENTS.md'],
+  // ensureAssets() runs exactly `npm run setup` when the model is
+  // missing, so the package needs that script to exist — with `e5`,
+  // which skips Florence's 275 MB (optional since its files left
+  // src/assets.ts). First npx run: 113 MB, not 388.
+  scripts: {
+    setup: 'sh tools/setup-model.sh models e5 && sh tools/vendor.sh',
+  },
+  files: ['launcher.js', 'src/', 'core/', 'types/', 'tools/', 'README.md'],
+  dependencies: {
+    '@huggingface/transformers': '^4.3.2',
+    bun: '^1.4.5',
+  },
   engines: { node: '>=18' },
   os: ['darwin', 'linux', 'win32'],
   cpu: ['x64', 'arm64'],
-}, null, 2));
-
-await copy(join(ROOT, 'README.md'), join(dist, 'README.md'));
+}, null, 2) + '\n');
 
 await Bun.write(join(dist, 'REQUIREMENTS.md'), [
   '# System dependencies',
   '',
-  'The model and the runtime are inside the binary. Some formats need utilities:',
+  'The embedding model is downloaded on first use. Some formats also need',
+  'external programs:',
   '',
   '```sh',
   '# Debian/Ubuntu',
@@ -94,14 +84,17 @@ await Bun.write(join(dist, 'REQUIREMENTS.md'), [
   'brew install tesseract tesseract-lang poppler ffmpeg imagemagick',
   '```',
   '',
-  'Text, Markdown and CSV work without them.',
+  'Text, Markdown, CSV and PDFs with a text layer work without them.',
   '',
 ].join('\n'));
 
-console.log(C.g(`\ndone: dist-npm/ (${ids.length} binaries, ${mb(total)})`));
-if (!all) {
-  console.log(C.dim('  for every platform: bun scripts/build-npm.ts --all'));
+// The size is the point of this build, so it is reported.
+const glob = new Bun.Glob('**/*');
+let bytes = 0;
+let files = 0;
+for await (const rel of glob.scan({ cwd: dist, onlyFiles: true })) {
+  bytes += Bun.file(join(dist, rel)).size;
+  files++;
 }
-if (total > 100 * 1024 * 1024) {
-  console.log(C.y(`  WARNING: ${mb(total)} is large for npm, distribute through Releases`));
-}
+console.log(C.g(`\ndone: dist-npm/ (${files} files, ${mb(bytes)})`));
+console.log(C.dim('  try it: cd dist-npm && npm install && node launcher.js --help'));

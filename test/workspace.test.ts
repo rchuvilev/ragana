@@ -10,7 +10,7 @@ import {
 import { DEFAULT_PROJECT, listProjects } from '../src/projects.ts';
 import { parseArgs } from '../src/main.ts';
 import { transcriptPath } from '../src/extract.ts';
-import { missingAssets, assetStatus } from '../src/setup.ts';
+import { missingAssets, assetStatus, assetReady } from '../src/setup.ts';
 
 const tmp = () => `/tmp/ragana-ws-${Math.random().toString(36).slice(2)}`;
 
@@ -519,9 +519,20 @@ test('🔴 models and the runtime are shown alongside the programs', async () =>
   expect(absent.map((a) => a.name)).toContain('florence-2-base');
   expect(absent.every((a) => !a.ok && a.where === 'missing')).toBe(true);
 
-  // One list for the check and for the display: the markers come from there too
+  // One list for the check and for the display: the markers come from
+  // there too. The check skips the OPTIONAL ones — Florence is 275 MB
+  // that only an image description needs, and demanding it from
+  // everyone who wants to search would be a tax on the wrong people.
   const missing = await missingAssets(empty);
-  expect(missing.length).toBe(absent.length);
+  const required = absent.filter((a) => !a.optional);
+  expect(missing.length).toBe(required.length);
+  expect(missing.some((m) => m.includes('florence'))).toBe(false);
+  expect(missing.some((m) => m.includes('multilingual-e5-small'))).toBe(true);
+
+  // Optional and absent is not the same as ready: the feature that
+  // needs it has to be able to refuse with a message naming it.
+  expect(await assetReady('florence-2-base', empty)).toBe(false);
+  expect(await assetReady('multilingual-e5-small', empty)).toBe(false);
 
   await rm(empty, { recursive: true, force: true });
 });

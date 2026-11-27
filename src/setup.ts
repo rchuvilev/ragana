@@ -31,6 +31,12 @@ export interface Asset {
   purpose: string;
   /** The file whose presence shows the resource is ready. */
   marker: string;
+  /**
+   * Missing, but the program still runs: only the feature that needs it
+   * refuses. Such an asset is SHOWN in --status and never blocks a
+   * command.
+   */
+  optional?: boolean;
 }
 
 export const ASSETS: readonly Asset[] = [
@@ -40,9 +46,14 @@ export const ASSETS: readonly Asset[] = [
     marker: 'models/multilingual-e5-small/onnx/model_quantized.onnx',
   },
   {
+    // Optional since its files left src/assets.ts: nothing imports them
+    // until an image is actually described, so demanding 275 MB from
+    // everyone who wants to search would be a tax on the wrong people.
+    // The compiled binary carries it regardless — it is embedded there.
     name: 'florence-2-base',
-    purpose: 'image descriptions, 275 MB',
+    purpose: 'image descriptions, 275 MB (optional)',
     marker: 'models/florence-2-base/onnx/vision_encoder_quantized.onnx',
+    optional: true,
   },
   {
     name: 'onnxruntime',
@@ -97,12 +108,31 @@ export async function assetStatus(root = ROOT): Promise<AssetInfo[]> {
   return out;
 }
 
+/**
+ * What has to be there before a command can run.
+ *
+ * Optional assets are left out on purpose: they are reported by
+ * assetStatus(), and the feature that needs one refuses on its own with
+ * a message naming it. Listing them here would make every search wait
+ * for a 275 MB download it has no use for.
+ */
 export async function missingAssets(root = ROOT): Promise<string[]> {
   const missing: string[] = [];
   for (const a of ASSETS) {
+    if (a.optional) continue;
     if (!(await Bun.file(join(root, a.marker)).exists())) missing.push(a.marker);
   }
   return missing;
+}
+
+/** Whether an optional asset is usable on this run. */
+export async function assetReady(name: string, root = ROOT): Promise<boolean> {
+  // In a compiled binary everything is embedded; looking on disk would
+  // give a false "missing" for a perfectly working program.
+  if (!isDevRun()) return true;
+  const asset = ASSETS.find((a) => a.name === name);
+  if (!asset) return false;
+  return Bun.file(join(root, asset.marker)).exists();
 }
 
 /**

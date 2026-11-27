@@ -140,13 +140,16 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
     console.log(C.b('models and runtime'));
     const assetWidth = Math.max(...assets.map((a) => a.name.length));
     for (const a of assets) {
-      const mark = a.ok ? C.g('ok     ') : C.r('MISSING');
+      // An optional asset that is absent is not a fault: only the
+      // feature needing it refuses, and colouring it red would send
+      // people to download 275 MB they have no use for.
+      const mark = a.ok ? C.g('ok     ') : a.optional ? C.y('absent ') : C.r('MISSING');
       console.log(
         `  ${mark}  ${a.name.padEnd(assetWidth)}  ${C.dim(a.purpose)}`
         + `  ${C.dim(`[${a.where}]`)}`,
       );
     }
-    if (assets.some((a) => !a.ok)) {
+    if (assets.some((a) => !a.ok && !a.optional)) {
       console.log(C.y('  prepared by: npm run setup'));
     }
     // Whisper stands apart: it is neither embedded nor installed ahead of time.

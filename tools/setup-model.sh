@@ -13,6 +13,11 @@
 set -e
 
 DIR="${1:-models}"
+# `sh tools/setup-model.sh models e5` fetches ONLY the embedder. The npm
+# package uses that: Florence is 275 MB that a search never touches, and
+# since it left src/assets.ts (into src/assets-florence.ts) nothing
+# needs it on disk unless an image is actually described.
+WANT="${2:-all}"
 
 # Downloads the files of one model. What is already there is not
 # re-downloaded: an interrupted set is completed by running it again.
@@ -61,21 +66,28 @@ grab Xenova/multilingual-e5-small multilingual-e5-small \
   onnx/model_quantized.onnx
 
 echo
-# 🔴 Florence-2 is needed EVEN WITHOUT `--ocr florence`: src/assets.ts
-# embeds it with a static `with { type: 'file' }` import, so without
-# these files nothing runs at all — neither --index nor --search. Hence
-# "Cannot find module ...onnx from src/assets.ts" on a fresh clone.
-echo "Florence-2-base (275 MB) — image descriptions"
-grab onnx-community/Florence-2-base florence-2-base \
-  config.json \
-  generation_config.json \
-  preprocessor_config.json \
-  tokenizer.json \
-  tokenizer_config.json \
-  onnx/vision_encoder_quantized.onnx \
-  onnx/decoder_model_merged_quantized.onnx \
-  onnx/encoder_model_quantized.onnx \
-  onnx/embed_tokens_quantized.onnx
+# Florence-2 is needed by `--ocr florence` and by captioning an image
+# with no text, and by the COMPILED BINARY, which embeds it. It used to
+# be needed by everything: while its files sat in src/assets.ts, a
+# static `with { type: 'file' }` import made a fresh clone fail with
+# "Cannot find module ...onnx from src/assets.ts" on any command at all.
+# They now live in src/assets-florence.ts, which only src/vision.ts
+# imports — so this download is skippable.
+if [ "$WANT" = "e5" ]; then
+  echo "Florence-2-base — SKIPPED (e5 only)"
+else
+  echo "Florence-2-base (275 MB) — image descriptions"
+  grab onnx-community/Florence-2-base florence-2-base \
+    config.json \
+    generation_config.json \
+    preprocessor_config.json \
+    tokenizer.json \
+    tokenizer_config.json \
+    onnx/vision_encoder_quantized.onnx \
+    onnx/decoder_model_merged_quantized.onnx \
+    onnx/encoder_model_quantized.onnx \
+    onnx/embed_tokens_quantized.onnx
+fi
 
 echo
 echo "--- removing the native onnxruntime-node"

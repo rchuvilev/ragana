@@ -160,10 +160,20 @@ function header(
 }
 
 /** Models and the runtime are the same kind of dependency as the programs. */
-function assetsLine(assets: { name: string; ok: boolean; where: string }[]): string {
-  const absent = assets.filter((a) => !a.ok).map((a) => a.name);
+function assetsLine(
+  assets: { name: string; ok: boolean; where: string; optional?: boolean }[],
+): string {
+  // Optional ones are left out of the alarm: their absence stops one
+  // feature, not the program, and a red line would send people after a
+  // 275 MB download they may never need.
+  const absent = assets.filter((a) => !a.ok && !a.optional).map((a) => a.name);
   if (absent.length > 0) {
     return C.r(`missing: ${absent.join(', ')}`) + C.dim('  — npm run setup');
+  }
+  const skipped = assets.filter((a) => !a.ok && a.optional).map((a) => a.name);
+  if (skipped.length > 0) {
+    return C.g(`${assets.length - skipped.length} present`)
+      + C.dim(`, optional absent: ${skipped.join(', ')}`);
   }
   // Where they come from is visible at once: inside the binary, or on
   // disk during development

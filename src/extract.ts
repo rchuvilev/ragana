@@ -351,6 +351,18 @@ export async function extractToMarkdown(
 
     if (needFlorence) {
       try {
+        // Checked BEFORE the import: the model's files are pulled in by
+        // a static `with { type: 'file' }` import inside vision.ts, so
+        // when they are absent the failure is "Cannot find module
+        // …onnx" — a message about a module where the cause is a
+        // 275 MB optional download nobody made.
+        const { assetReady } = await import('./setup.ts');
+        if (!(await assetReady('florence-2-base'))) {
+          throw new Error(
+            'florence-2-base is not installed (optional, 275 MB): '
+            + 'sh tools/setup-model.sh',
+          );
+        }
         const { runVision } = await import('./vision.ts');
         // In forced mode we try OCR as well, otherwise only a description
         const ocr = ocrEngine === 'florence'
