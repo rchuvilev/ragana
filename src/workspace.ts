@@ -6,19 +6,31 @@
 // created on first run.
 //
 //   ragana/
-//     ragana-db.sqlite     the RAG database (vectors, chunks)
-//     knowledgebase/       where the user puts documents
-//     knowledgebase.json   registry: relative path -> hash
-//     searches/            search history
+//     projects.json        {"current": "default"}
+//     <project>/
+//       ragana-db.sqlite     the RAG database (vectors, chunks)
+//       knowledgebase/       where the user puts documents
+//       knowledgebase.json   registry: relative path -> hash
+//       searches/            search history
+//
+// The project level is what makes one copy of the tool hold several
+// unrelated knowledge bases; see src/projects.ts for why it is a
+// directory name and not an identifier.
 
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
   mkdir, readdir, stat, lstat, readFile, writeFile,
   realpath, symlink, readlink,
 } from 'node:fs/promises';
+import { DEFAULT_PROJECT, migrateFlatWorkspace } from './projects.ts';
 
 export interface Layout {
-  /** Root of `ragana/`. */
+  /** The directory `ragana/` unfolds next to. */
+  base: string;
+  project: string;
+  /** `ragana/` itself — shared by every project. */
+  raganaDir: string;
+  /** The PROJECT's directory: everything below belongs to it. */
   root: string;
   dbFile: string;
   docsDir: string;
@@ -43,9 +55,13 @@ export function baseDir(): string {
   return isBunItself ? process.cwd() : dirname(exec);
 }
 
-export function layoutOf(base = baseDir()): Layout {
-  const root = join(base, 'ragana');
+export function layoutOf(base = baseDir(), project = DEFAULT_PROJECT): Layout {
+  const raganaDir = join(base, 'ragana');
+  const root = join(raganaDir, project);
   return {
+    base,
+    project,
+    raganaDir,
     root,
     dbFile: join(root, 'ragana-db.sqlite'),
     docsDir: join(root, 'knowledgebase'),
@@ -61,8 +77,15 @@ export interface EnsureResult {
 }
 
 /** Creates the layout when it is absent. Idempotent. */
-export async function ensureWorkspace(base = baseDir()): Promise<EnsureResult> {
-  const layout = layoutOf(base);
+export async function ensureWorkspace(
+  base = baseDir(), project = DEFAULT_PROJECT,
+): Promise<EnsureResult> {
+  // A pre-project workspace is moved BEFORE the layout is used:
+  // otherwise the old database would sit next to the new project
+  // directory and the user would silently get an empty index.
+  await migrateFlatWorkspace(base);
+
+  const layout = layoutOf(base, project);
   const existed = await Bun.file(layout.registryFile).exists();
 
   await mkdir(layout.docsDir, { recursive: true });

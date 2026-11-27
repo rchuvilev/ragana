@@ -7,19 +7,59 @@ import {
   writeSearchLog, scanDocs, hashFile, addLink, listLinks,
   applyExclusions, DEFAULT_KB,
 } from '../src/workspace.ts';
+import { DEFAULT_PROJECT, listProjects } from '../src/projects.ts';
 import { parseArgs } from '../src/main.ts';
 import { transcriptPath } from '../src/extract.ts';
 import { missingAssets, assetStatus } from '../src/setup.ts';
 
 const tmp = () => `/tmp/ragana-ws-${Math.random().toString(36).slice(2)}`;
 
-test('the layout is built next to the given directory', () => {
+test('the layout is built next to the given directory, inside the default project', () => {
   const l = layoutOf('/opt/app');
-  expect(l.root).toBe('/opt/app/ragana');
-  expect(l.dbFile).toBe('/opt/app/ragana/ragana-db.sqlite');
-  expect(l.docsDir).toBe('/opt/app/ragana/knowledgebase');
-  expect(l.registryFile).toBe('/opt/app/ragana/knowledgebase.json');
-  expect(l.searchesDir).toBe('/opt/app/ragana/searches');
+  expect(l.project).toBe(DEFAULT_PROJECT);
+  expect(l.base).toBe('/opt/app');
+  expect(l.raganaDir).toBe('/opt/app/ragana');
+  expect(l.root).toBe('/opt/app/ragana/default');
+  expect(l.dbFile).toBe('/opt/app/ragana/default/ragana-db.sqlite');
+  expect(l.docsDir).toBe('/opt/app/ragana/default/knowledgebase');
+  expect(l.registryFile).toBe('/opt/app/ragana/default/knowledgebase.json');
+  expect(l.searchesDir).toBe('/opt/app/ragana/default/searches');
+});
+
+test('a named project gets its own directory, ragana/ stays shared', () => {
+  const l = layoutOf('/opt/app', 'work');
+  expect(l.project).toBe('work');
+  expect(l.raganaDir).toBe('/opt/app/ragana');
+  expect(l.root).toBe('/opt/app/ragana/work');
+  expect(l.dbFile).toBe('/opt/app/ragana/work/ragana-db.sqlite');
+});
+
+test('ensureWorkspace creates the project directory', async () => {
+  const base = tmp();
+  const { layout, created } = await ensureWorkspace(base, 'work');
+  expect(created).toBe(true);
+  expect(layout.project).toBe('work');
+  expect(await Bun.file(layout.registryFile).exists()).toBe(true);
+  expect(layout.root.endsWith('/ragana/work')).toBe(true);
+  // A second project in the same workspace is independent of the first
+  const other = await ensureWorkspace(base, 'home');
+  expect(other.created).toBe(true);
+  expect(await listProjects(base)).toEqual(['home', 'work']);
+  await rm(base, { recursive: true, force: true });
+});
+
+test('ensureWorkspace migrates a flat workspace on the way in', async () => {
+  const base = tmp();
+  await mkdir(join(base, 'ragana', 'knowledgebase'), { recursive: true });
+  await writeFile(join(base, 'ragana', 'knowledgebase', 'old.txt'), 'старый документ', 'utf8');
+  await writeFile(join(base, 'ragana', 'knowledgebase.json'), '{"filesProcessed":{}}', 'utf8');
+
+  const { layout } = await ensureWorkspace(base);
+  // 🔴 WITHOUT THE MIGRATION the old database would sit next to the new
+  // project directory and the user would silently get an empty index.
+  expect(await Bun.file(join(layout.docsDir, 'old.txt')).exists()).toBe(true);
+  expect(await Bun.file(join(base, 'ragana', 'knowledgebase.json')).exists()).toBe(false);
+  await rm(base, { recursive: true, force: true });
 });
 
 test('🟢 the first run creates everything needed', async () => {
