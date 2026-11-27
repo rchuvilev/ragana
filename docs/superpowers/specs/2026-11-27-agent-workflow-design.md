@@ -171,10 +171,21 @@ socket, spawns `ragana serve` detached and retries. The daemon exits
 after idling (30 minutes by default). It holds 30 MB of vectors and a
 loaded model — the two costs worth not paying twice.
 
-**Freshness** is one `stat()` per request: when the database's `mtime`
-has moved, someone ran `--index`, and the daemon rereads (490 ms) and
-answers `stale: true` for that one request. Cheaper than any
-subscription and honest about what happened.
+**Freshness** keys on the index, and the obvious design was wrong.
+
+> 🔴 Corrected during implementation. The plan said "one `stat()` per
+> request on the database's mtime". That mtime never moves: the
+> database runs in `journal_mode = WAL`, so `--index` appends to the
+> `-wal` file. Watching the `-wal` instead made the daemon rebuild on
+> **every** request — 880 ms apiece, measured — because the embedding
+> cache (`src/cache.ts`) shares the same database and writes the
+> query's vector on every search. The daemon was invalidating itself.
+
+So `runIndex` stamps `meta.generation` at the end of a run — indexing
+is the only event that changes what is searched — and the daemon
+compares that plus the database file's inode, which changes when
+`--reset` recreates it. A rebuild answers `stale: true` for that one
+request.
 
 **One search at a time** per daemon, queued. The embedder is a single
 WASM instance; concurrent calls into it buy nothing and complicate the

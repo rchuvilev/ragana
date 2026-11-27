@@ -2286,6 +2286,48 @@ git commit -m "Docs: projects, the daemon, the agent surfaces and the single-run
 
 ---
 
+## What actually happened
+
+Written after execution, because a plan that disagrees with the code is
+worse than no plan.
+
+**Corrected by a defect:**
+- **Freshness is not a `stat()` on the mtime** (Task 9). The database's
+  mtime never moves under WAL, and watching the `-wal` made the daemon
+  rebuild on every request — 880 ms apiece — because the embedding
+  cache shares the database and writes on every search. Replaced by a
+  `meta.generation` stamp written by `runIndex`, plus the file's inode
+  for `--reset`. Covered by a test that writes to the database without
+  touching the index.
+- **The e2e's reset section moved to the end** (Task 8). Run before the
+  daemon checks, it emptied the index and made the context block
+  correctly empty — four checks failing for the wrong reason.
+- **`test/e2e.sh` resolves its runner to an absolute path** (Task 8):
+  `--install` runs the program from another directory, where
+  `dist-mac-silicon/ragana` stops resolving.
+
+**Added, because the spec's promise needed it:**
+- **Florence became an optional asset** (`optional` on `Asset`,
+  `assetReady`, `missingAssets` skipping it, `setup-model.sh models e5`).
+  Moving its imports out of `assets.ts` was not enough: `missingAssets`
+  still demanded 275 MB before any command, so the npx package could
+  never have cost 113 MB. `extract.ts` now refuses the Florence path
+  with a message naming the download.
+- **The context block says how an excerpt was found** ("words only" /
+  "meaning+words"). An RRF score of 0.02 is a top hit; next to the
+  0.811 cosine threshold the number alone misleads a judging model.
+- **`verify-standalone.sh` gained a sixth scenario**: the daemon
+  spawning itself out of the binary, with `models/` and `node_modules/`
+  hidden.
+
+**Merged:** Tasks 1-2 into one commit (one test file), and Tasks 9-14
+into one (`main.ts` imports them together; splitting would have
+committed a `--context` that could not run).
+
+**As planned and deliberate** (already noted below): `--reset --cooc`
+rather than `--reset`, and the hook skipping prompts under 8
+characters.
+
 ## Self-review
 
 **Spec coverage.** Every section maps to a task: projects → 1-5, 8; the single engine and `cli.mjs` → 7; Florence out of `assets.ts` → 7; the `cooc` drop → 6; the daemon, the protocol, freshness, the log → 9-10; MCP rewired → 11; the context block and relevance → 12; the surfaces → 13-14; npx → 15; failure modes → 13 (the hook's exit 0, the log file) and 10 (null instead of a hang); testing and the full re-verification → 8 and 16.
