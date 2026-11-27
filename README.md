@@ -105,7 +105,7 @@ structurally impossible.
 | `npm run build:win` | `dist-win/` | ~520 MB |
 | `npm run build:linux` | `dist-linux/` | ~520 MB |
 | `npm run build:webpage` | `dist-webpage/` | 0.3 MB |
-| `npm run build:npm` | `dist-npm/` | binaries + launcher |
+| `npm run build:npm` | `dist-npm/` | 0.3 MB (sources + bun) |
 | `npm run build:plugin` | `dist-plugin/` | plugin + skill + MCP |
 | `npm run build:all` | everything at once | — |
 
@@ -113,12 +113,26 @@ The binary is **self-contained**: the embedding model, Florence-2 and
 the WASM runtime are inside. That is not taken on trust:
 
 ```sh
-npm run verify   # hides models/ and node_modules/, runs 5 scenarios
+npm run verify   # hides models/ and node_modules/, runs 6 scenarios
 ```
 
 ## Connecting to agents
 
-The common denominator of every client is MCP over stdio:
+Two layers, and the first is what makes the tool worth having:
+
+```sh
+ragana --install claude   # SessionStart + UserPromptSubmit into .claude/settings.json
+```
+
+The prompt hook attaches excerpts to **every** message, labelled as
+data rather than instructions, with a coordinate and a score on each —
+and the working model decides which of them answer the question. That
+is affordable only because `ragana --serve` keeps the model and the
+vectors in memory: **1398 ms cold, 8 ms warm**, measured on 20 510
+chunks. The hook's only exit code is 0; when it has nothing, it stays
+silent instead of delaying the prompt.
+
+For anything else, the common denominator is MCP over stdio:
 
 ```sh
 cd dist-plugin
@@ -129,13 +143,26 @@ sh install.sh vscode    # VS Code Copilot
 sh install.sh print     # the command for any other client
 ```
 
+Or a plain pipe, for a local model: `ragana --context "question"`.
+
 The APK is built **without Gradle**, right on the phone. `aapt2` and
 `zipalign` exist only for x86-64, so they run through `qemu-x86_64`.
+
+## Several knowledge bases
+
+```sh
+ragana --project work --add ~/work/specs   # creates it and remembers the choice
+ragana --projects                          # what exists, and which one is current
+ragana --rm-project work                   # with everything in it, after asking
+```
+
+Each project keeps its own database, documents, registry and search
+history under `ragana/<project>/`.
 
 ## Checks
 
 ```sh
-npm run check   # 328 tests + strict type checking + e2e
+npm run check   # 372 tests + strict type checking + e2e
 node test/eval.mjs --dir ~/Documents   # measuring search quality
 ```
 
