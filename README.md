@@ -10,8 +10,17 @@ One core, three shells: **CLI**, **Android APK**, **Chrome extension**.
 
 ```sh
 npm run setup                           # dependencies, models and external programs
-node cli.mjs index --dir ~/Documents
-node cli.mjs ask   --dir ~/Documents "what is the deductible after an accident"
+ragana --add ~/Documents                # a link, not a copy
+ragana --index
+ragana --search "what is the deductible after an accident"
+```
+
+Inside an agent — the excerpts are attached to every prompt, and the
+model decides which of them answer it:
+
+```sh
+ragana --install claude                 # two hooks into .claude/settings.json
+ragana --context "question"             # the same block, for any pipe
 ```
 
 ## What it does

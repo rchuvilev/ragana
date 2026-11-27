@@ -20,19 +20,10 @@ import tokenizer from '../models/multilingual-e5-small/tokenizer.json' with { ty
 import tokenizerConfig from '../models/multilingual-e5-small/tokenizer_config.json' with { type: 'file' };
 import specialTokens from '../models/multilingual-e5-small/special_tokens_map.json' with { type: 'file' };
 
-// Florence-2: table recognition and image descriptions.
-// 265 MB in four parts — an autoregressive model that is noticeably
-// slower than tesseract, so it is used on demand (--ocr florence)
-// rather than instead of it.
-import flVision from '../models/florence-2-base/onnx/vision_encoder_quantized.onnx' with { type: 'file' };
-import flDecoder from '../models/florence-2-base/onnx/decoder_model_merged_quantized.onnx' with { type: 'file' };
-import flEncoder from '../models/florence-2-base/onnx/encoder_model_quantized.onnx' with { type: 'file' };
-import flEmbed from '../models/florence-2-base/onnx/embed_tokens_quantized.onnx' with { type: 'file' };
-import flConfig from '../models/florence-2-base/config.json' with { type: 'file' };
-import flGenConfig from '../models/florence-2-base/generation_config.json' with { type: 'file' };
-import flPreproc from '../models/florence-2-base/preprocessor_config.json' with { type: 'file' };
-import flTokenizer from '../models/florence-2-base/tokenizer.json' with { type: 'file' };
-import flTokenizerCfg from '../models/florence-2-base/tokenizer_config.json' with { type: 'file' };
+// Florence-2 lives in src/assets-florence.ts, not here: its nine files
+// weigh 275 MB, a static import is resolved when the module loads, and
+// this module is loaded by every run — including a search that never
+// looks at an image.
 
 // The ONNX WASM runtime. Embedded as a FILE, because onnxruntime-web
 // loads it by path at run time rather than by import — a static import
@@ -74,19 +65,6 @@ import libOrtWebgpu from '../node_modules/onnxruntime-web/dist/ort.webgpu.bundle
 // it is pre-bundled into ONE file (tools/vendor.sh): copying 21 files
 // and fixing the paths inside each is brittle.
 import libOrtCommon from '../vendor/ort-common.mjs' with { type: 'file' };
-
-/** Florence-2 files — the keys match the requested paths. */
-export const FLORENCE_FILES: Record<string, string> = {
-  'onnx/vision_encoder_quantized.onnx': flVision,
-  'onnx/decoder_model_merged_quantized.onnx': flDecoder,
-  'onnx/encoder_model_quantized.onnx': flEncoder,
-  'onnx/embed_tokens_quantized.onnx': flEmbed,
-  'config.json': flConfig,
-  'generation_config.json': flGenConfig,
-  'preprocessor_config.json': flPreproc,
-  'tokenizer.json': flTokenizer,
-  'tokenizer_config.json': flTokenizerCfg,
-};
 
 /**
  * Files of the ONNX runtime.

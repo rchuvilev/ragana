@@ -17,7 +17,7 @@
 // language but fixed labels the model was trained to recognise.
 
 import { pathToFileURL } from 'node:url';
-import { FLORENCE_FILES } from './assets.ts';
+import { FLORENCE_FILES } from './assets-florence.ts';
 import { loadTransformers, serveModelFiles } from './runtime.ts';
 
 /** The Florence-2 modes applicable to our task. */

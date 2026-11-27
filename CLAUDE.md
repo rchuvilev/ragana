@@ -25,7 +25,8 @@ node --test test/chunk.test.mjs      # one mjs test (the core)
 node --test --test-name-pattern "…" test/*.test.mjs
 
 bun run src/main.ts --search "question"   # running from sources (there are dev:* scripts)
-node cli.mjs ask --dir ./docs "question"  # the second entry point, see below
+bun run src/main.ts --projects            # which knowledge bases exist
+bun run src/main.ts --context "question"  # the block an agent gets
 
 npm run build:linux      # plus mac:intel / mac:silicon / win / webpage / npm / plugin / all
 npm run verify           # hides models/ and node_modules/, runs the binary — the only
@@ -34,11 +35,30 @@ node test/bench.mjs      # measuring the brute-force vector scan
 node test/eval.mjs --dir ~/Documents   # search quality on a labelled set
 ```
 
-**Bun is the project's engine.** It sits in `dependencies`, so
+**Bun is the ONLY runtime for shipped code.** The binary, the npx
+package, the TUI, MCP and the daemon all run on it: one store
+(`bun:sqlite`), one indexing path, one search path, no second
+implementation of anything. It sits in `dependencies`, so
 `node_modules/.bin/bun` exists and npm scripts run through the project's
 own bun rather than whatever is in PATH (verified: `npm run` sees 1.4.5
 from node_modules while the global one is 1.3.10). `engines` states the
 same requirement.
+
+Two qualifications, or the rule gets read too widely:
+
+- `core/*.mjs` stays runtime-neutral. That is not a second engine but a
+  constraint of a library: the same files execute in a browser, in the
+  APK's WebView and in the extension's service worker, where bun does
+  not exist.
+- `node/*.mjs` and the `*.test.mjs` suite are the **check** on that
+  constraint, not a way to deliver anything. They have real consumers:
+  `test/pdf.test.mjs` holds `node/pdf.mjs`, and `test/eval.mjs` — search
+  quality over a labelled set — runs on `node/embedder.mjs`.
+
+`cli.mjs` was removed for exactly this reason: a second entry point over
+`core/engine.mjs` with its own index format (`.ragana/index.json`), its
+own argument parsing and a standing obligation to make every change to
+search behaviour in two places.
 
 **Two test runners is not an accident.** `*.test.ts` checks `src/` (Bun
 is required: `bun:sqlite`, `Bun.$`), `*.test.mjs` checks `core/` and
@@ -62,18 +82,13 @@ The check for that is built in: importing `bun:sqlite` from `core/`
 fails under `tsc` with TS2307 — a signal that the file is
 platform-specific (see `src/sqlite-kv.ts`).
 
-### Four consumers of the core
+### Three consumers of the core
 
 - **`src/main.ts` → the binary** (`bun build --compile`). Its own
   indexing (`src/indexer.ts`) and search (`src/search.ts`) paths over
   SQLite (`src/store.ts`); from the core it takes `chunk`, `lexical`,
   `fusion`, `cite`, `lang`, `vector`. It does **not** use
   `core/engine.mjs`.
-- **`cli.mjs` → the Node CLI** over `core/engine.mjs`, with the index as
-  JSON in `<dir>/.ragana/index.json`. A separate program with its own
-  argument parsing (`index --dir X`), not to be confused with the
-  binary's flags (`--index`). A change in search behaviour usually has
-  to be made in both places.
 - **`web/app.js`** → `core/engine.mjs` + `core/store.mjs` (IndexedDB).
   The same files are copied into the APK and the extension — not
   duplicated.
@@ -94,9 +109,31 @@ through this contract, not through direct SQL.
 `ragana/` is created **next to the executable**, not in `$HOME`: a copy
 of the binary is a copy of the workspace. In development
 (`bun run src/main.ts`) it sits next to the cwd. It is overridden by
-`RAGANA_HOME` or `--home`. Inside: `ragana-db.sqlite`, `knowledgebase/`,
-`knowledgebase.json` (the path→hash registry for incremental indexing),
-`searches/`. See `src/workspace.ts` and `docs/REQUIREMENTS.md`.
+`RAGANA_HOME` or `--home`.
+
+```
+ragana/
+├── projects.json        {"current": "default"}
+└── <project>/
+    ├── ragana-db.sqlite
+    ├── knowledgebase/
+    ├── knowledgebase.json
+    └── searches/
+```
+
+**Everything that belongs to a body of knowledge lives inside its
+project.** `--project <name>` selects one (creating it if absent) and is
+remembered; `--projects` lists them; `--rm-project` deletes one with
+everything in it, asking first and demanding `--force` without a
+terminal. A project name IS a directory name, so it is validated at the
+boundary (`validateProjectName`) and never sanitised — `"../escape"` is
+a refusal.
+
+A pre-project workspace is moved into `ragana/default/` on the way in
+(`migrateFlatWorkspace`, called by `ensureWorkspace`). Nothing inside
+breaks: the registry's keys and `chunk.path` are relative to
+`knowledgebase`, and `--add`'s symlinks point at absolute paths outside.
+See `src/projects.ts`, `src/workspace.ts` and `docs/REQUIREMENTS.md`.
 
 Reindexing relies on **hashes, not mtime**: Android SAF preserves the
 source's mtime, and an edited file would arrive with the old time.
@@ -174,6 +211,59 @@ process-wide one would disable the default behaviour for every other
 command: a search that never checks the flag would simply stop dying on
 SIGTERM, and the cancel would hang instead of cancelling.
 
+## The daemon and the agent surfaces
+
+The point of the whole tool is to feed context to a working model, and
+the hook that does it runs on **every** prompt a developer types. The
+numbers that shaped the design, measured on 20 510 chunks / 977 files:
+
+| operation | time |
+|---|---|
+| loading the E5 model | 812 ms |
+| reading the index with vectors (30 MB) | 490 ms |
+| embedding the query | 41 ms cold, 23 ms warm |
+| brute-force cosine over the whole corpus | 8 ms |
+| **cold process, ready to answer** | **1398 ms** |
+| **warm daemon, one query** | **8 ms** |
+
+`ragana --serve` (`src/serve.ts`) keeps the model and the vectors in
+memory behind a per-project unix socket. The protocol is one line of
+JSON in, one line out, one operation — not HTTP and not JSON-RPC,
+because the socket has exactly one consumer. `src/client.ts` connects or
+spawns a daemon and gives up on a deadline; `src/mcp.ts` and
+`--context`/`--hook` are all clients of it. MCP used to rebuild the
+in-memory index on every `tools/call`.
+
+**The socket's path IS the registry of running daemons**:
+`$TMPDIR/ragana-<sha1(base+project)>.sock`. A hash, because a unix
+socket path is capped at 104 bytes on macOS.
+
+🔴 **Freshness keys on an index generation, not on file times.** The
+mtime of `ragana-db.sqlite` never moves (WAL), and watching the `-wal`
+made the daemon rebuild on EVERY request — 880 ms apiece — because the
+embedding cache (`src/cache.ts`) shares the same database and writes the
+query's vector on every search. The daemon was invalidating itself. So
+`runIndex` stamps `meta.generation` at the end of a run, and the daemon
+compares that plus the file's inode (which changes when `--reset`
+recreates it).
+
+🔴 **The hook's only exit code is 0 and its only failure mode is
+silence.** It sits between a developer and their own message: no index,
+no daemon, a timeout, nothing found — all of them print nothing and
+exit 0, and the reason goes to `<project>/hook.log`, because stdout IS
+the model's context. `--install claude` writes two hooks: `SessionStart`
+starts the daemon while the user is still typing, `UserPromptSubmit`
+asks it with an 800 ms deadline.
+
+**The block itself** (`src/context.ts`) states that it is data and not
+instructions before the first excerpt — a document can contain a
+sentence shaped like a command, and that is a trust boundary. Each
+excerpt carries a coordinate, a score and **how** it was found: an RRF
+score of 0.02 is a top hit, so next to the 0.811 cosine threshold the
+number alone is misleading, and "words only" versus "meaning+words" is
+what lets the model discount a weak match. Nothing found means no block
+at all, never an empty one.
+
 ## What is easy to break
 
 - **`npm run typecheck` does not check `src/`.** In `tsconfig.json`
@@ -182,13 +272,17 @@ SIGTERM, and the cancel would hang instead of cancelling.
   `bun build` compiling it. When changing `src/`, run the e2e.
 - **`models/` and `vendor/` are in .gitignore** — `npm run setup`
   prepares them (388 MB, once). Without them not even `npm run dev`
-  works: `src/assets.ts` embeds both models with a **static**
+  works: `src/assets.ts` embeds the embedder with a **static**
   `with { type: 'file' }` import, so missing files give
-  "Cannot find module …onnx from src/assets.ts". Florence-2 (275 MB) is
-  needed even by people who never use `--ocr florence`. In development
-  this fixes itself: `src/setup.ts` checks the markers before the
-  commands in `NEEDS_ASSETS` and calls `npm run setup`. The binary has
-  no such check — there the files are inside.
+  "Cannot find module …onnx from src/assets.ts". In development this
+  fixes itself: `src/setup.ts` checks the markers before the commands in
+  `NEEDS_ASSETS` and calls `npm run setup`. The binary has no such
+  check — there the files are inside.
+  Florence-2 lives in `src/assets-florence.ts`, imported only by
+  `src/vision.ts` (and that only through a dynamic import in
+  `extract.ts`): a static import is resolved when the module loads, so
+  while those nine files sat in `assets.ts`, 275 MB of weights had to be
+  on disk for a plain search as well.
 - **`src/runtime.ts` holds five deliberate Transformers.js workarounds**
   (substituting `process.release` before the import, the web build
   instead of node, `numThreads=1`, `wasmPaths` as a `file://` URL). Each
