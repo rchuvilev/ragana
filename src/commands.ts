@@ -13,8 +13,11 @@ import { C } from './colors.ts';
 import { RagStore } from './store.ts';
 import {
   addLink, listLinks, writeSearchLog, loadKnowledgeBase, saveKnowledgeBase,
-  type Layout,
+  layoutOf, scanDocs, type Layout,
 } from './workspace.ts';
+import {
+  DEFAULT_PROJECT, listProjects, saveProjects, validateProjectName,
+} from './projects.ts';
 import { toolStatus } from './tools.ts';
 import { assetStatus, REMOTE_MODEL } from './setup.ts';
 import type { Embedder } from './types.ts';
@@ -81,6 +84,7 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
 
     if (flags.json) {
       console.log(JSON.stringify({
+        project: layout.project,
         root: layout.root,
         docsDir: layout.docsDir,
         files, chunks,
@@ -93,6 +97,7 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
       return EXIT.ok;
     }
 
+    console.log(`${C.b('project')} ${layout.project}`);
     console.log(`${C.b('folder')}  ${layout.docsDir}`);
     console.log(`${C.b('files')}   ${files}`);
     console.log(`${C.b('chunks')}  ${chunks}`);
@@ -157,6 +162,113 @@ export async function cmdStatus({ layout, flags }: CommandContext): Promise<numb
   } finally {
     store.close();
   }
+}
+
+// ---------- projects ----------
+
+/**
+ * The project list.
+ *
+ * The counts come from each project's own database, opened one at a
+ * time: holding several open would mean several WAL files for a listing
+ * nobody waits on.
+ */
+export async function cmdProjects({ layout, flags }: CommandContext): Promise<number> {
+  const names = await listProjects(layout.base);
+  const rows = names.map((name) => {
+    const l = layoutOf(layout.base, name);
+    let files = 0;
+    let chunks = 0;
+    try {
+      const store = new RagStore(l.dbFile, 384);
+      try {
+        files = store.fileCount();
+        chunks = store.chunkCount();
+      } finally {
+        store.close();
+      }
+    } catch { /* a project that has never been indexed */ }
+    return { name, files, chunks, current: name === layout.project, root: l.root };
+  });
+
+  if (flags.json) {
+    console.log(JSON.stringify(rows, null, 2));
+    return EXIT.ok;
+  }
+  if (rows.length === 0) {
+    console.log(C.y('no projects yet — any command creates one'));
+    return EXIT.ok;
+  }
+  const width = Math.max(...rows.map((r) => r.name.length));
+  for (const r of rows) {
+    console.log(
+      `  ${r.current ? C.g('*') : ' '} ${r.name.padEnd(width)}  `
+      + C.dim(`files ${r.files}  chunks ${r.chunks}`),
+    );
+  }
+  console.log(C.dim('\n  switch: ragana --project <name>'));
+  return EXIT.ok;
+}
+
+/**
+ * Deleting a project.
+ *
+ * This is the ONLY command that destroys documents a person put there
+ * by hand, so it names what will be lost and asks. Without a terminal
+ * to ask through it demands --force: a script has to say out loud that
+ * it meant this.
+ */
+export async function cmdRmProject(
+  { layout, flags }: CommandContext, name: string,
+): Promise<number> {
+  if (!name) {
+    console.error(C.r('a name is required: ragana --rm-project <name>'));
+    return EXIT.badUsage;
+  }
+  const problem = validateProjectName(name);
+  if (problem) {
+    console.error(C.r(problem));
+    return EXIT.badUsage;
+  }
+  const names = await listProjects(layout.base);
+  if (!names.includes(name)) {
+    console.error(C.r(`no such project: ${name}`));
+    return EXIT.badUsage;
+  }
+
+  const target = layoutOf(layout.base, name);
+  const docs = await scanDocs(target.docsDir).catch(() => []);
+
+  if (flags.force !== true) {
+    if (process.stdin.isTTY !== true) {
+      console.error(C.r(
+        `refusing to delete "${name}" with ${docs.length} documents without --force`,
+      ));
+      return EXIT.badUsage;
+    }
+    process.stdout.write(
+      C.y(`delete the project "${name}" with ${docs.length} documents in ${target.root}?\n`)
+      + C.dim('type the name to confirm: '),
+    );
+    const answer = await new Promise<string>((resolve) => {
+      process.stdin.once('data', (d: Buffer) => resolve(d.toString()));
+    });
+    if (answer.trim() !== name) {
+      console.log(C.dim('cancelled'));
+      return EXIT.ok;
+    }
+  }
+
+  const { rm } = await import('node:fs/promises');
+  await rm(target.root, { recursive: true, force: true });
+  if (layout.project === name) {
+    // The current project has just stopped existing; leaving the choice
+    // pointing at it would recreate an empty one on the next run, which
+    // reads as data loss rather than as a deletion.
+    await saveProjects(layout.base, { current: DEFAULT_PROJECT });
+  }
+  console.log(C.g(`deleted: ${name}`));
+  return EXIT.ok;
 }
 
 // ---------- adding a folder or a file ----------
@@ -388,6 +500,128 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
   } finally {
     store.close();
   }
+}
+
+// ---------- the agent surfaces ----------
+
+/**
+ * How long a prompt may be delayed by the hook.
+ *
+ * 🔴 A HOOK RUNS BEFORE EVERY MESSAGE A DEVELOPER TYPES. Measured: a
+ * cold process needs ~1.4 s (model 812 ms + index 490 ms), a warm
+ * daemon ~60 ms. Past this deadline we print nothing — missing one
+ * prompt's worth of context is a far smaller defect than making every
+ * prompt wait for an index that happens to be cold.
+ */
+const HOOK_DEADLINE_MS = 800;
+
+/** Below this a prompt is an acknowledgement ("ok", "go on"), not a question. */
+const MIN_PROMPT_CHARS = 8;
+
+/**
+ * The context block on stdout — for piping into any model.
+ *
+ *   ragana --context "question" | …
+ */
+export async function cmdContext(
+  { layout, flags }: CommandContext, prompt: string,
+): Promise<number> {
+  if (!prompt) {
+    console.error(C.r('a query is required: ragana --context "your question"'));
+    return EXIT.badUsage;
+  }
+  const { askDaemon } = await import('./client.ts');
+  const { renderContext } = await import('./context.ts');
+  const k = Number(flags.k ?? 5);
+  const res = await askDaemon(layout, {
+    op: 'search',
+    query: prompt,
+    k,
+    ...(flags['min-score'] ? { minScore: Number(flags['min-score']) } : {}),
+  });
+  if (!res) {
+    console.error(C.y('the local search service did not answer'));
+    return EXIT.error;
+  }
+  if (flags.json) {
+    console.log(JSON.stringify(res, null, 2));
+    return res.citations.length > 0 ? EXIT.ok : EXIT.notFound;
+  }
+  const block = renderContext(res, prompt, {
+    maxChunks: k,
+    ...(flags['max-chars'] ? { maxChars: Number(flags['max-chars']) } : {}),
+  });
+  if (!block) return EXIT.notFound;
+  console.log(block);
+  return EXIT.ok;
+}
+
+/**
+ * The Claude Code prompt hook.
+ *
+ * 🔴 ITS ONLY EXIT CODE IS 0 AND ITS ONLY FAILURE MODE IS SILENCE. The
+ * hook sits between a developer and their own message; anything it does
+ * other than attach context is damage. So: no stderr, no non-zero code,
+ * no waiting past the deadline — and the reason for a failure goes to a
+ * log file, because stdout IS the model's context.
+ *
+ * The event's JSON arrives on stdin.
+ */
+export async function cmdHook({ layout, flags }: CommandContext): Promise<number> {
+  try {
+    const raw = await new Response(Bun.stdin.stream()).text();
+    let prompt: string;
+    try {
+      prompt = String((JSON.parse(raw) as { prompt?: unknown }).prompt ?? '');
+    } catch {
+      prompt = raw;   // fed by hand, or by a harness that pipes plain text
+    }
+    prompt = prompt.trim();
+    if (prompt.length < MIN_PROMPT_CHARS) return EXIT.ok;
+
+    const { askDaemon } = await import('./client.ts');
+    const { renderContext } = await import('./context.ts');
+    const k = Number(flags.k ?? 5);
+    const res = await askDaemon(layout, { op: 'search', query: prompt, k }, {
+      timeoutMs: Number(flags.deadline ?? HOOK_DEADLINE_MS),
+    });
+    if (!res) return EXIT.ok;
+
+    const block = renderContext(res, prompt, { maxChunks: k });
+    if (block) process.stdout.write(block + '\n');
+    return EXIT.ok;
+  } catch (e) {
+    await Bun.write(
+      `${layout.root}/hook.log`,
+      `${new Date().toISOString()} ${(e as Error).message}\n`,
+    ).catch(() => { /* even the log is best-effort here */ });
+    return EXIT.ok;
+  }
+}
+
+/** Wiring ragana into an agent's configuration. */
+export async function cmdInstall(
+  { layout }: CommandContext, target: string,
+): Promise<number> {
+  if (target !== 'claude') {
+    console.error(C.r('supported: ragana --install claude'));
+    console.error(C.dim(
+      '  Codex and local models: ragana --mcp, or ragana --context "…" in a pipe',
+    ));
+    return EXIT.badUsage;
+  }
+  const { installClaude, selfCommand } = await import('./install.ts');
+  const { file, added } = await installClaude({
+    dir: process.cwd(),
+    project: layout.project,
+    command: selfCommand(),
+    home: layout.base,
+  });
+  console.log(added.length > 0
+    ? C.g(`installed: ${added.join(', ')}`) + C.dim(` -> ${file}`)
+    : C.y('already installed') + C.dim(` -> ${file}`));
+  console.log(C.dim(`  project: ${layout.project} · restart Claude Code to load the hooks`));
+  return EXIT.ok;
 }
 
 // ---------- reset ----------

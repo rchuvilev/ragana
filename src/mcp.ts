@@ -10,9 +10,9 @@
 // dependency would have to be embedded into the binary for a hundred
 // lines of work.
 
-import { ensureWorkspace, writeSearchLog } from './workspace.ts';
-import { LOG_CITATIONS } from './commands.ts';
+import { askDaemon } from './client.ts';
 import { RagStore } from './store.ts';
+import type { Layout } from './workspace.ts';
 import type { Embedder } from './types.ts';
 
 interface Request {
@@ -72,20 +72,17 @@ function toolText(text: string, isError = false): unknown {
   return { content: [{ type: 'text', text }], isError };
 }
 
-export async function runMcp(makeEmbedder: (db: string) => Promise<Embedder>): Promise<number> {
-  const { layout } = await ensureWorkspace(
-    process.env.RAGANA_HOME ?? undefined,
-  );
-
-  // The embedder is brought up LAZILY: loading the model costs 6-7 s,
-  // and there is no reason to pay that for index_status, which does not
-  // need the model.
-  let embedder: Embedder | null = null;
-  const getEmbedder = async (): Promise<Embedder> => {
-    embedder ??= await makeEmbedder(layout.dbFile);
-    return embedder;
-  };
-
+/**
+ * @param layout the project's workspace — passed in rather than
+ *   resolved here, so --project and --home reach MCP as well. Earlier
+ *   this function read RAGANA_HOME on its own and silently ignored both
+ *   flags.
+ * @param _makeEmbedder kept for the signature's sake: the model now
+ *   lives in the daemon, and this process never loads one.
+ */
+export async function runMcp(
+  layout: Layout, _makeEmbedder: (db: string) => Promise<Embedder>,
+): Promise<number> {
   const handle = async (req: Request): Promise<void> => {
     switch (req.method) {
       case 'initialize':
@@ -111,6 +108,7 @@ export async function runMcp(makeEmbedder: (db: string) => Promise<Embedder>): P
           const store = new RagStore(layout.dbFile, 384);
           try {
             reply(req.id, toolText(JSON.stringify({
+              project: layout.project,
               docsDir: layout.docsDir,
               files: store.fileCount(),
               chunks: store.chunkCount(),
@@ -129,59 +127,54 @@ export async function runMcp(makeEmbedder: (db: string) => Promise<Embedder>): P
           }
 
           const store = new RagStore(layout.dbFile, 384);
-          try {
-            if (store.chunkCount() === 0) {
-              // An honest statement of the cause instead of an empty
-              // result: the model has to tell the user what to do.
-              reply(req.id, toolText(
-                'The database is empty. Put documents into ' + layout.docsDir
-                + ' and run the indexing (ragana --index).', true,
-              ));
-              return;
-            }
-
-            const { Searcher, sourceOf } = await import('./search.ts');
-            const searcher = new Searcher(store, await getEmbedder());
-            searcher.setDocsDir(layout.docsDir);
-
-            const limit = Math.min(20, Math.max(1, Number(args.limit ?? 5)));
-            // The same deal as in the CLI: the model gets `limit`
-            // citations, the log keeps up to LOG_CITATIONS of them, from
-            // one search. See the comment in commands.ts.
-            const res = await searcher.search(query, {
-              k: Math.max(limit, LOG_CITATIONS),
-              mode: (typeof args.mode === 'string' ? args.mode : 'hybrid') as never,
-            });
-            const shown = res.citations.slice(0, limit);
-
-            await writeSearchLog(
-              layout.searchesDir, query,
-              res.citations.slice(0, LOG_CITATIONS)
-                .map((c) => ({ path: sourceOf(c.chunk), text: c.chunk.text })),
-            );
-
-            if (shown.length === 0) {
-              reply(req.id, toolText('Nothing found for the query: ' + query));
-              return;
-            }
-
-            reply(req.id, toolText(JSON.stringify({
-              query: res.query,
-              citations: shown.map((c) => ({
-                path: c.chunk.path,
-                location: c.chunk.label
-                  ?? (c.chunk.page !== undefined ? `p. ${c.chunk.page}` : null),
-                page: c.chunk.page ?? null,
-                startSec: c.chunk.startSec ?? null,
-                endSec: c.chunk.endSec ?? null,
-                score: Number(c.score.toFixed(5)),
-                via: c.via,
-                text: c.chunk.text,
-              })),
-            }, null, 2)));
-          } finally {
-            store.close();
+          const empty = store.chunkCount() === 0;
+          store.close();
+          if (empty) {
+            // An honest statement of the cause instead of an empty
+            // result: the model has to tell the user what to do.
+            reply(req.id, toolText(
+              'The database is empty. Put documents into ' + layout.docsDir
+              + ' and run the indexing (ragana --index).', true,
+            ));
+            return;
           }
+
+          const limit = Math.min(20, Math.max(1, Number(args.limit ?? 5)));
+          // 🔴 THE INDEX USED TO BE REBUILT ON EVERY tools/call — 812 ms
+          // of model loading plus 490 ms of vector reading per query,
+          // measured. The daemon holds both; this process forwards and
+          // nothing else. It also writes the search log.
+          const res = await askDaemon(layout, {
+            op: 'search',
+            query,
+            k: limit,
+            ...(typeof args.mode === 'string' ? { mode: args.mode as never } : {}),
+          });
+          if (!res) {
+            reply(req.id, toolText(
+              'The local search service did not answer in time. '
+              + 'Try again, or run `ragana --serve` by hand.', true,
+            ));
+            return;
+          }
+          if (res.citations.length === 0) {
+            reply(req.id, toolText('Nothing found for the query: ' + query));
+            return;
+          }
+          reply(req.id, toolText(JSON.stringify({
+            query,
+            project: res.project,
+            citations: res.citations.map((c) => ({
+              path: c.path,
+              location: c.label ?? (c.page !== null ? `p. ${c.page}` : null),
+              page: c.page,
+              startSec: c.startSec,
+              endSec: c.endSec,
+              score: c.score,
+              via: c.via,
+              text: c.text,
+            })),
+          }, null, 2)));
           return;
         }
 
