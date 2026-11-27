@@ -9,7 +9,10 @@
 //   - the progress is honest: it comes from the same code that runs in
 //     the CLI, not from a separate branch that could drift from reality
 
-import type { Layout } from './workspace.ts';
+import { ensureWorkspace, layoutOf, type Layout } from './workspace.ts';
+import {
+  listProjects, loadProjects, saveProjects, validateProjectName,
+} from './projects.ts';
 import { RagStore } from './store.ts';
 import { humanEta } from './progress.ts';
 import { toolStatus } from './tools.ts';
@@ -146,6 +149,7 @@ function header(
   return [
     C.b('  ragana') + C.dim('  — local RAG over your documents'),
     '',
+    `  ${C.dim('project')}   ${C.b(layout.project)}`,
     `  ${C.dim('folder')}    ${layout.docsDir}`,
     `  ${C.dim('files')}     ${store.files}` +
     `   ${C.dim('chunks')} ${store.chunks}`,
@@ -174,6 +178,10 @@ const MENU = [
   { key: '3', label: 'Add a folder or a file', action: 'add' },
   { key: '4', label: 'Open the documents folder', action: 'open' },
   { key: '5', label: 'Refresh the status', action: 'status' },
+  // Letters rather than 6 and 7: the project items are a different kind
+  // of action, and a digit next to "Index the changes" invites a misfire.
+  { key: 'p', label: 'Switch or create a project', action: 'project' },
+  { key: 'd', label: 'Delete a project', action: 'rm-project' },
   { key: 'q', label: 'Quit', action: 'quit' },
 ] as const;
 
@@ -412,10 +420,15 @@ export async function runTui(layout: Layout): Promise<number> {
     if (bracketed) process.stdout.write('\x1b[?2004l');
   };
 
+  // The current project can change under us (the menu switches it), and
+  // every path in the loop comes from the layout — so it is a variable,
+  // not the parameter.
+  let current = layout;
+
   for (;;) {
     clear();
-    const stats = readStats(layout);
-    console.log(header(layout, stats, await assetStatus()));
+    const stats = readStats(current);
+    console.log(header(current, stats, await assetStatus()));
     for (const m of MENU) {
       console.log(`  ${C.inv(` ${m.key} `)}  ${m.label}`);
     }
@@ -444,6 +457,27 @@ export async function runTui(layout: Layout): Promise<number> {
     console.log(C.b(`  ${item.label}`));
     console.log();
 
+    // Switching happens IN PROCESS: it is one line written to
+    // projects.json, and running a child for it would only cost a
+    // process and lose the new layout on the way back.
+    if (item.action === 'project') {
+      const names = await listProjects(current.base);
+      console.log(C.dim(`  existing: ${names.join(', ') || '—'}`));
+      console.log();
+      const name = (await ask('  project (a new name creates it): ')).trim();
+      if (!name) continue;
+      const problem = validateProjectName(name);
+      if (problem) {
+        console.log(C.r(`  ${problem}`));
+        await ask(C.dim('  Enter — back to the menu '));
+        continue;
+      }
+      const { layout: next } = await ensureWorkspace(current.base, name);
+      await saveProjects(current.base, { current: name });
+      current = next;
+      continue;
+    }
+
     let args: string[];
     if (item.action === 'search') {
       console.log(C.dim('  modifiers work right in the line: --k 20, --mode vector, --no-expand'));
@@ -470,9 +504,29 @@ export async function runTui(layout: Layout): Promise<number> {
       const path = (await ask('  path: ')).trim().replace(/^['"]|['"]$/g, '');
       if (!path) continue;
       args = ['--add', path];
+    } else if (item.action === 'rm-project') {
+      const names = await listProjects(current.base);
+      console.log(C.dim(`  existing: ${names.join(', ') || '—'}`));
+      console.log();
+      const name = (await ask('  project to delete (everything in it is lost): ')).trim();
+      if (!name) continue;
+      const confirm = (await ask(`  type "${name}" again to confirm: `)).trim();
+      if (confirm !== name) {
+        console.log(C.dim('  cancelled'));
+        await ask(C.dim('  Enter — back to the menu '));
+        continue;
+      }
+      // --force because the TUI has just asked: the child has no
+      // terminal to ask through, and a second unanswerable prompt would
+      // hang instead of deleting.
+      args = ['--rm-project', name, '--force'];
     } else {
       args = [`--${item.action}`];
     }
+    // Every child works in the project and the workspace the interface
+    // is showing — it cannot be left to default resolution, because the
+    // TUI may have been started with --home.
+    args.push('--project', current.project, '--home', current.base);
 
     if (process.stdin.isTTY) console.log(C.dim('  Esc — cancel'));
     console.log();
@@ -505,6 +559,14 @@ export async function runTui(layout: Layout): Promise<number> {
       await paginate(lastLines);
     } else {
       for (const l of lastLines.slice(-14)) console.log(`  ${l}`);
+    }
+
+    // The deleted project may have been the current one, in which case
+    // the choice has fallen back to default — re-read it rather than
+    // keep showing a directory that no longer exists.
+    if (item.action === 'rm-project' && code === 0) {
+      const { current: now } = await loadProjects(current.base);
+      current = layoutOf(current.base, now);
     }
     console.log();
     console.log(cancelled
