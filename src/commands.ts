@@ -283,9 +283,24 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
       return EXIT.emptyIndex;
     }
 
+    // Progress is silent for --json and --quiet: in a pipeline the
+    // output has to parse, and a progress line in the middle of JSON
+    // breaks that.
+    const { renderProgress } = await import('./progress.ts');
+    const quiet = flags.json === true || flags.quiet === true;
+    const report = (p: Parameters<typeof renderProgress>[0]) => {
+      if (!quiet) renderProgress(p);
+    };
+
+    // Measured on a real base: the model 684 ms, reading the chunks plus
+    // building the index 1333 ms, the search itself 28 ms. Two seconds
+    // of silence read as a hang, which is what the phases are for.
+    report({ phase: 'model', done: 0, total: 0 });
     const embedder = await makeEmbedder(layout.dbFile);
     const { Searcher, sourceOf } = await import('./search.ts');
-    const searcher = new Searcher(store, embedder);
+    const searcher = new Searcher(store, embedder, (done, total) => {
+      report({ phase: 'load', done, total });
+    });
     searcher.setDocsDir(layout.docsDir);
 
     // The corpus vocabulary is opt-in: on a small corpus it MAKES
@@ -301,12 +316,14 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
     // takes up to LOG_CITATIONS, the output takes k. Running it twice
     // would pay for the query embedding twice over.
     const res = await searcher.search(prompt, {
+      onProgress: () => report({ phase: 'query', done: 0, total: 0 }),
       k: Math.max(k, LOG_CITATIONS),
       expand: flags['no-expand'] !== true,
       mode: str(flags.mode, 'hybrid') as 'hybrid' | 'vector' | 'lexical',
       ...(flags['min-score'] ? { minScore: Number(flags['min-score']) } : {}),
     });
     const shown = res.citations.slice(0, k);
+    report({ phase: 'done', done: 1, total: 1 });
 
     const logFile = await writeSearchLog(
       layout.searchesDir, prompt,

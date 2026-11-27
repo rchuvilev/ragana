@@ -69,6 +69,10 @@ async function runChild(
       for (const line of parts) {
         const clean = line.replace(/\x1b\[[0-9;]*m/g, '').trim();
         if (!clean) continue;
+        // A progress line (marked with \x01) is shown live and then
+        // forgotten: it is not part of the result, and keeping it would
+        // push the citations down the screen.
+        if (clean.startsWith('\x01')) { onLine(clean.slice(1)); continue; }
         lastLines.push(clean);
         if (lastLines.length > 2000) lastLines.shift();
         onLine(clean);
@@ -76,8 +80,8 @@ async function runChild(
     }
     if (buf.trim()) {
       const clean = buf.replace(/\x1b\[[0-9;]*m/g, '').trim();
-      lastLines.push(clean);
-      onLine(clean);
+      if (clean.startsWith('\x01')) onLine(clean.slice(1));
+      else { lastLines.push(clean); onLine(clean); }
     }
   };
 
@@ -321,20 +325,79 @@ function closeReader(): void {
 }
 
 /**
- * Prints the lines a screenful at a time.
+ * Prints the result a page at a time, where a page is CITATIONS and not
+ * lines.
  *
- * Ten citations are a few hundred lines; without pagination the first
- * ones scroll out of reach before anything can be read.
+ * 🔴 PAGING BY LINES MADE THE TUI LOOK HUNG. Ten citations are about
+ * two hundred lines, which at a screenful each demanded seventeen
+ * presses of Enter for ONE search — and the prompt sat dim at the
+ * bottom, so it read as a freeze rather than a question.
+ *
+ * A citation is never split across pages: it is the unit being read.
+ * The page grows until the screen is full, so a tall terminal shows
+ * everything at once and asks nothing.
  */
 async function paginate(lines: string[]): Promise<void> {
-  const rows = Math.max(10, (process.stdout.rows ?? 24) - 4);
-  for (let i = 0; i < lines.length; i += rows) {
-    for (const l of lines.slice(i, i + rows)) console.log(`  ${l}`);
-    const left = lines.length - (i + rows);
-    if (left <= 0) break;
-    const answer = await ask(C.dim(`  — ${left} more lines: Enter, q — stop `));
+  // The footer ("10 citations in 16 ms · …", the dangling-reference
+  // warning) is cut off first: it must never be trimmed as if it were
+  // part of a citation.
+  const footerAt = lines.findIndex((l) => /^\d+ citations in /.test(l));
+  const body = footerAt >= 0 ? lines.slice(0, footerAt) : lines;
+  const footer = footerAt >= 0 ? lines.slice(footerAt) : [];
+
+  // Blocks: everything before the first "[1] file  via score" is the
+  // header, then one block per citation.
+  const blocks: string[][] = [];
+  for (const line of body) {
+    if (/^\[\d+\] /.test(line) || blocks.length === 0) blocks.push([]);
+    blocks[blocks.length - 1]!.push(line);
+  }
+
+  // 🔴 A CITATION IS SHOWN AS A PREVIEW, not in full. Ten citations of
+  // some nine hundred characters are two hundred lines, and a terminal
+  // of twenty-four rows turns that into ten pages for ONE search —
+  // which is exactly what read as the app hanging.
+  //
+  // Nothing is lost: the whole text of every citation is in the log
+  // file named on the last line, and --json gives it to a pipeline.
+  const PREVIEW = 8;
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]!;
+    // The label plus PREVIEW lines; trimming one line would be silly.
+    if (i === 0 || b.length <= PREVIEW + 2) continue;
+    const hidden = b.length - PREVIEW;
+    blocks[i] = [...b.slice(0, PREVIEW), `… ${hidden} more lines — full text in the log`];
+  }
+
+  // The real height when the terminal reports one; the classic 24 when
+  // it does not (a pty without a size gives 0, and a page of eight
+  // lines would ask for Enter after every citation).
+  const height = process.stdout.rows && process.stdout.rows > 8
+    ? process.stdout.rows : 24;
+  const rows = height - 4;
+  const pages: string[][] = [];
+  for (const block of blocks) {
+    const last = pages[pages.length - 1];
+    // At least one block per page even when it alone is taller than the
+    // screen: splitting it would defeat the point.
+    if (last && last.length + block.length <= rows) last.push(...block);
+    else pages.push([...block]);
+  }
+  // The footer joins the last page even if it overflows by a line: a
+  // separate page holding one summary line is a pointless keypress.
+  if (footer.length > 0) {
+    if (pages.length === 0) pages.push([]);
+    pages[pages.length - 1]!.push(...footer);
+  }
+
+  for (let i = 0; i < pages.length; i++) {
+    for (const l of pages[i]!) console.log(`  ${l}`);
+    if (i === pages.length - 1) break;
+    const answer = await ask(
+      C.dim(`  — page ${i + 1}/${pages.length} · Enter — more, q — menu `),
+    );
     if (answer.trim().toLowerCase() === 'q') {
-      console.log(C.dim(`  (${left} lines skipped)`));
+      console.log(C.dim(`  (${pages.length - i - 1} pages skipped)`));
       break;
     }
   }

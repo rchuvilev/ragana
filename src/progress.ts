@@ -13,8 +13,24 @@ const PHASE_LABEL: Record<Progress['phase'], string> = {
   chunk: 'chunking',
   embed: 'embedding',
   store: 'storing',
+  model: 'loading the model',
+  load: 'loading the index',
+  query: 'embedding the query',
   done: 'done',
 };
+
+/**
+ * A bar instead of a bare percentage.
+ *
+ * Sixteen cells: wide enough to see movement, narrow enough to leave
+ * room for the phase and the file on one line — the TUI cuts the line
+ * at 70 characters.
+ */
+function bar(done: number, total: number): string {
+  const width = 16;
+  const filled = Math.max(0, Math.min(width, Math.round((done / total) * width)));
+  return `[${'#'.repeat(filled)}${'.'.repeat(width - filled)}]`;
+}
 
 /** Seconds -> "2 min 15 s". */
 export function humanEta(sec: number): string {
@@ -26,7 +42,11 @@ export function humanEta(sec: number): string {
 
 export function formatProgress(p: Progress): string {
   const pct = p.total > 0 ? Math.round((p.done / p.total) * 100) : 0;
-  const bar = p.total > 0 ? `${String(pct).padStart(3)}%` : '   ';
+  // Without a total there is nothing to fill: a bar that pretends to
+  // know the progress it does not have is worse than no bar.
+  const head = p.total > 0
+    ? `${bar(p.done, p.total)} ${String(pct).padStart(3)}%`
+    : ' '.repeat(23);
   const phase = PHASE_LABEL[p.phase];
   const file = p.file ? ` ${basename(p.file)}` : '';
   // The note is not printed when it repeats the phase name: that used to
@@ -35,7 +55,7 @@ export function formatProgress(p: Progress): string {
     ? ` ${p.note}` : '';
   const eta = p.etaSec !== undefined && p.etaSec > 0
     ? `  ~${humanEta(p.etaSec)} left` : '';
-  return `${bar} ${phase}${file}${note}${eta}`;
+  return `${head} ${phase}${file}${note}${eta}`;
 }
 
 const isTty = process.stdout.isTTY === true;
@@ -43,6 +63,17 @@ const isTty = process.stdout.isTTY === true;
 // Without this flag progress would stay silent and the interface would
 // show an empty screen for the whole indexing run — that is, look hung.
 const plain = process.env.RAGANA_PLAIN_PROGRESS === '1';
+/**
+ * Marks a progress line in plain mode.
+ *
+ * 🔴 WITHOUT THE MARKER PROGRESS BECAME PART OF THE RESULT: the TUI
+ * collects the child's output and prints it afterwards, so forty
+ * "loading the index" lines ended up above the citations and inflated a
+ * search result to eleven pages. A control character, because the
+ * progress text itself is ordinary prose and cannot be told apart by
+ * shape.
+ */
+const MARK = '\x01';
 let lastLength = 0;
 let lastPlain = '';
 
@@ -59,7 +90,7 @@ export function renderProgress(p: Progress): void {
     const line = formatProgress(p).trim();
     if (line !== lastPlain) {
       lastPlain = line;
-      process.stdout.write(line + '\n');
+      process.stdout.write(MARK + line + '\n');
     }
     return;
   }

@@ -138,6 +138,23 @@ which the tests rely on.
 of `--k`: one search serves both, the output takes k and the log takes
 the rest. A log is read later, when re-running the query is expensive.
 
+Progress is reported by BOTH long commands: indexing per file, search
+per phase (the model, then building the in-memory index, then the
+query). Measured on a real base of 20,510 chunks: the model 684 ms,
+reading the chunks plus building the index 1333 ms, the search itself
+28 ms — the bar fills on the only phase that can honestly be counted.
+
+🔴 In plain mode a progress line is prefixed with `\x01`, and the TUI
+drops those from the collected output. Without the marker they became
+part of the result: forty "loading the index" lines sat above the
+citations and inflated one search to eleven pages.
+
+The TUI shows a PREVIEW of each citation (8 lines) rather than the whole
+text; the full text is in `searches/*.json`, named on the last line.
+Pages are counted in citations, never splitting one — paging by lines
+demanded seventeen presses of Enter for a single search, which read as a
+freeze.
+
 🔴 **Esc cancels a running command.** It only works in raw mode, which
 is switched on ONLY while the child runs — at the prompts the terminal
 keeps its own line editing. Raw mode also stops the terminal from

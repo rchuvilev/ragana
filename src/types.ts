@@ -39,7 +39,12 @@ export interface Embedder {
 }
 
 export interface Progress {
-  phase: 'scan' | 'extract' | 'chunk' | 'embed' | 'store' | 'done';
+  phase:
+    // indexing
+    | 'scan' | 'extract' | 'chunk' | 'embed' | 'store'
+    // search: the model, building the in-memory index, the query itself
+    | 'model' | 'load' | 'query'
+    | 'done';
   done: number;
   total: number;
   file?: string;
