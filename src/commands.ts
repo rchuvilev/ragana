@@ -626,7 +626,23 @@ export async function cmdInstall(
 
 // ---------- reset ----------
 
-export async function cmdReset({ layout }: CommandContext): Promise<number> {
+export async function cmdReset({ layout, flags }: CommandContext): Promise<number> {
+  // --reset --cooc drops ONLY the corpus vocabulary and keeps the
+  // index. That is the case that actually arises: the vocabulary grew
+  // to 44.7 million rows (3.7 GB of a 3.77 GB database) for a feature
+  // that is off by default, and reindexing twenty thousand chunks to
+  // reclaim it would be absurd.
+  if (flags.cooc) {
+    const store = new RagStore(layout.dbFile, 384);
+    try {
+      store.dropCooccurrence();
+    } finally {
+      store.close();
+    }
+    console.log(C.g('co-occurrence vocabulary dropped') + C.dim(' (index untouched)'));
+    return EXIT.ok;
+  }
+
   const { rm } = await import('node:fs/promises');
   // Only the database and the registry are deleted: the user's documents
   // are never touched under any circumstances.

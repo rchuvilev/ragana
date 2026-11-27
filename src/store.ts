@@ -185,6 +185,25 @@ export class RagStore {
     this.db.run('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [key, value]);
   }
 
+  /**
+   * Drops the co-occurrence vocabulary and reclaims its space.
+   *
+   * 🔴 MEASURED ON A REAL BASE: cooc held 44.7 million rows — 3.7 GB of
+   * a 3.77 GB database — for a feature that is off by default and makes
+   * ranking WORSE on a small corpus (MRR 0.89 -> 0.85, see
+   * core/cooc.mjs). After the drop and a VACUUM the same index took
+   * 132 MB with all 20 510 chunks intact.
+   *
+   * The tables are recreated by --cooc, so this loses nothing but disk.
+   * VACUUM is part of it on purpose: without it the file keeps the
+   * freed pages and the gain is invisible.
+   */
+  dropCooccurrence(): void {
+    this.db.exec('DROP TABLE IF EXISTS cooc');
+    this.db.exec('DROP TABLE IF EXISTS term_freq');
+    this.db.exec('VACUUM');
+  }
+
   clear(): void {
     const tx = this.db.transaction(() => {
       this.db.run('DELETE FROM chunks');
