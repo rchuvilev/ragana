@@ -37,6 +37,8 @@ export const EXIT = {
   badUsage: 2,
   emptyIndex: 3,
   notFound: 4,
+  /** Stopped at the user's request (Esc in the TUI, Ctrl+C in a terminal). */
+  cancelled: 130,
 } as const;
 
 export interface CommandContext {
@@ -205,20 +207,46 @@ export async function cmdIndex(ctx: CommandContext): Promise<number> {
   const embedder = await makeEmbedder(layout.dbFile);
   console.log(C.dim(`${((Date.now() - t0) / 1000).toFixed(1)} s`));
 
-  const report = await runIndex(layout, embedder, {
-    ocrLanguages: str(flags.lang, 'rus+eng'),
-    ocrEngine: str(flags.ocr, 'auto') as 'tesseract' | 'florence' | 'auto',
-    media: flags.media ? 'transcribe' : 'skip',
-    asrModel: str(flags.asr, 'tiny') as 'tiny' | 'base' | 'small',
-    ...(flags.quiet ? {} : { onProgress: renderProgress }),
-  });
+  // 🔴 THE SIGNAL HANDLER LIVES ONLY AROUND runIndex. Installing one
+  // process-wide would disable the default behaviour for every other
+  // command: a search that ignores the flag would simply stop dying on
+  // SIGTERM, and the TUI's cancel would hang instead of cancelling.
+  //
+  // Indexing is the one command worth stopping gracefully — it runs for
+  // tens of minutes, and what it managed to do has to stay in the index.
+  let stop = false;
+  const onSignal = (): void => {
+    // A second signal means "right now": the graceful stop waits for the
+    // current embedding batch, and a person pressing twice has decided.
+    if (stop) process.exit(EXIT.cancelled);
+    stop = true;
+  };
+  process.on('SIGTERM', onSignal);
+  process.on('SIGINT', onSignal);
+
+  let report;
+  try {
+    report = await runIndex(layout, embedder, {
+      ocrLanguages: str(flags.lang, 'rus+eng'),
+      ocrEngine: str(flags.ocr, 'auto') as 'tesseract' | 'florence' | 'auto',
+      media: flags.media ? 'transcribe' : 'skip',
+      asrModel: str(flags.asr, 'tiny') as 'tiny' | 'base' | 'small',
+      shouldStop: () => stop,
+      ...(flags.quiet ? {} : { onProgress: renderProgress }),
+    });
+  } finally {
+    process.off('SIGTERM', onSignal);
+    process.off('SIGINT', onSignal);
+  }
 
   if (flags.json) {
     console.log(JSON.stringify(report, null, 2));
     return EXIT.ok;
   }
 
-  console.log(C.g('done: ') + report.summary);
+  console.log(report.interrupted
+    ? C.y('stopped: ') + report.summary
+    : C.g('done: ') + report.summary);
   console.log(C.dim(
     `chunks +${report.chunksAdded} -${report.chunksRemoved}, `
     + `time ${(report.tookMs / 1000).toFixed(1)} s`,
@@ -235,7 +263,7 @@ export async function cmdIndex(ctx: CommandContext): Promise<number> {
   if (report.warnings.length > 10) {
     console.log(C.dim(`  ${report.warnings.length - 10} more warnings`));
   }
-  return EXIT.ok;
+  return report.interrupted ? EXIT.cancelled : EXIT.ok;
 }
 
 // ---------- search ----------

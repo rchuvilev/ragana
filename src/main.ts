@@ -162,6 +162,7 @@ ${C.b('Modifiers')}
 
 ${C.b('Exit codes')}
   0 success · 2 bad usage · 3 empty index · 4 nothing found
+  130 stopped by request (Esc in the TUI, Ctrl+C in a terminal)
 
 ${C.b('In a pipeline')}
   ragana --search "return policy" --json \\

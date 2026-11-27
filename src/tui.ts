@@ -29,6 +29,8 @@ function selfCommand(): string[] {
 interface RunOutcome {
   code: number;
   lastLines: string[];
+  /** Esc was pressed: the child was asked to stop. */
+  cancelled: boolean;
 }
 
 /**
@@ -40,6 +42,7 @@ interface RunOutcome {
 async function runChild(
   args: string[], onLine: (line: string) => void,
 ): Promise<RunOutcome> {
+  let cancelled = false;
   const proc = Bun.spawn([...selfCommand(), ...args], {
     stdout: 'pipe',
     stderr: 'pipe',
@@ -78,9 +81,43 @@ async function runChild(
     }
   };
 
-  await Promise.all([pump(proc.stdout), pump(proc.stderr)]);
-  const code = await proc.exited;
-  return { code, lastLines };
+  // 🔴 Esc ONLY WORKS IN RAW MODE. In the terminal's normal (canonical)
+  // mode a keystroke reaches us only after Enter, so a lone Esc during a
+  // forty-minute indexing run would never arrive.
+  //
+  // Raw mode is switched on ONLY while the child runs — that is, when
+  // nobody is typing a line. At the prompts the terminal keeps its own
+  // line editing (backspace, word erase), which we would otherwise have
+  // to reimplement.
+  //
+  // ⚠️ Raw mode also stops the terminal from generating SIGINT, so
+  // Ctrl+C has to be handled by hand — otherwise it would simply stop
+  // working during the only command long enough to want interrupting.
+  const tty = process.stdin.isTTY === true
+    && typeof process.stdin.setRawMode === 'function';
+  const stopChild = (): void => {
+    if (cancelled) return;
+    cancelled = true;
+    // SIGTERM rather than SIGKILL: indexing catches it, finishes the
+    // current embedding batch and writes the registry. A hard kill would
+    // cost the last file and leave it unrecorded.
+    proc.kill('SIGTERM');
+    // If it does not leave in ten seconds, it will not leave at all.
+    setTimeout(() => { try { proc.kill('SIGKILL'); } catch { /* already gone */ } }, 10_000);
+  };
+  if (tty) {
+    process.stdin.setRawMode(true);
+    cancelKey = stopChild;
+  }
+
+  try {
+    await Promise.all([pump(proc.stdout), pump(proc.stderr)]);
+    const code = await proc.exited;
+    return { code, lastLines, cancelled };
+  } finally {
+    cancelKey = null;
+    if (tty) process.stdin.setRawMode(false);
+  }
 }
 
 function clear(): void {
@@ -193,6 +230,12 @@ const PASTE_ON = '\x1b[200~';
 const PASTE_OFF = '\x1b[201~';
 /** Lines of a paste in progress; null means we are not inside one. */
 let pasted: string[] | null = null;
+/**
+ * Set while a child process runs: keystrokes go here instead of the
+ * line queue. One reader for stdin, not two — a second listener on the
+ * same stream would steal bytes from this one.
+ */
+let cancelKey: (() => void) | null = null;
 
 /** One finished input line (a whole paste counts as one). */
 function emit(line: string): void {
@@ -205,7 +248,20 @@ async function pumpStdin(): Promise<void> {
   if (pumping) return;
   pumping = true;
   for await (const chunk of process.stdin) {
-    stdinBuffer += decoder.decode(chunk as Uint8Array, { stream: true });
+    const bytes = chunk as Uint8Array;
+
+    // While a child runs the terminal is in raw mode and sends single
+    // keystrokes. Esc (0x1b) and Ctrl+C (0x03) mean "stop"; everything
+    // else is dropped, because there is no prompt to answer right now
+    // and a queued keystroke would be read as the next menu choice.
+    if (cancelKey) {
+      for (const b of bytes) {
+        if (b === 0x1b || b === 0x03) { cancelKey(); break; }
+      }
+      continue;
+    }
+
+    stdinBuffer += decoder.decode(bytes, { stream: true });
 
     // A paste can arrive without a trailing newline, so the markers are
     // handled on the raw buffer rather than line by line.
@@ -355,6 +411,9 @@ export async function runTui(layout: Layout): Promise<number> {
       args = [`--${item.action}`];
     }
 
+    if (process.stdin.isTTY) console.log(C.dim('  Esc — cancel'));
+    console.log();
+
     const started = Date.now();
     let spinnerIdx = 0;
     const SPIN = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -368,7 +427,7 @@ export async function runTui(layout: Layout): Promise<number> {
       );
     };
 
-    const { code, lastLines } = await runChild(args, onLine);
+    const { code, lastLines, cancelled } = await runChild(args, onLine);
     process.stdout.write('\r\x1b[2K');
 
     // 🔴 FOR A SEARCH THE OUTPUT IS THE RESULT, not a summary, so it is
@@ -385,9 +444,12 @@ export async function runTui(layout: Layout): Promise<number> {
       for (const l of lastLines.slice(-14)) console.log(`  ${l}`);
     }
     console.log();
-    console.log(code === 0
-      ? C.g(`  done in ${humanEta(Math.round((Date.now() - started) / 1000))}`)
-      : C.r(`  exited with code ${code}`));
+    console.log(cancelled
+      ? C.y(`  cancelled after ${humanEta(Math.round((Date.now() - started) / 1000))}`
+        + C.dim(' — what was processed stayed in the index'))
+      : code === 0
+        ? C.g(`  done in ${humanEta(Math.round((Date.now() - started) / 1000))}`)
+        : C.r(`  exited with code ${code}`));
     console.log();
     await ask(C.dim('  Enter — back to the menu '));
   }

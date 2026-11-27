@@ -169,6 +169,12 @@ Why a child process and not the same one: indexing runs for minutes and
 can be interrupted; a separate process gives honest progress, the
 ability to stop it, and isolation of a parser crash from the interface.
 
+**Esc stops the running command** (Ctrl+C does the same). Indexing stops
+gracefully: it finishes the current embedding batch, writes the registry
+and reports how many files out of how many were processed — what was
+done stays in the index, the rest is picked up by the next `--index`.
+Exit code 130.
+
 ## Use in a pipeline
 
 ```sh
@@ -177,3 +183,6 @@ ragana --search "return policy" --json | <processing> | claude -p "..."
 
 Hence the requirement: `--search` has to produce machine-readable output
 and a predictable exit code.
+
+Exit codes: `0` success, `2` bad usage, `3` empty index, `4` nothing
+found, `130` stopped by request.

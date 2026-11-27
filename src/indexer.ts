@@ -38,6 +38,15 @@ export interface IndexOptions {
   chunkTarget?: number;
   chunkOverlap?: number;
   onProgress?: (p: Progress) => void;
+  /**
+   * Asked between files and between embedding batches. Returning true
+   * stops the run at the nearest safe point.
+   *
+   * Between batches and not only between files on purpose: one file can
+   * hold thousands of chunks, and a cancellation that waits for it reads
+   * as "the button does nothing".
+   */
+  shouldStop?: () => boolean;
 }
 
 export interface IndexReport {
@@ -49,6 +58,8 @@ export interface IndexReport {
   chunksRemoved: number;
   /** How many files were filtered out by the knowledgebase.json rules. */
   skipped: number;
+  /** The run was stopped by request; what was done is recorded. */
+  interrupted: boolean;
   warnings: string[];
   summary: string;
   tookMs: number;
@@ -89,7 +100,10 @@ export async function runIndex(
     chunkTarget = 900,
     chunkOverlap = 150,
     onProgress,
+    shouldStop,
   } = opts;
+  const stop = (): boolean => shouldStop?.() === true;
+  let interrupted = false;
 
   const t0 = Date.now();
   const warnings: string[] = [];
@@ -195,8 +209,11 @@ export async function runIndex(
     const byRel = new Map(files.map((f) => [f.rel, f]));
     const eta = new Eta();
     let chunksAdded = 0;
+    /** Files actually recorded — the only honest number after a stop. */
+    let processed = 0;
 
     for (let i = 0; i < toIndex.length; i++) {
+      if (stop()) { interrupted = true; break; }
       const rel = toIndex[i]!;
       const file = byRel.get(rel);
       if (!file) continue;
@@ -238,6 +255,7 @@ export async function runIndex(
             // registry, otherwise every run would try to transcribe it
             // again.
             registry[rel] = current.get(rel)!;
+            processed++;
             await persist();
             eta.tick();
             continue;
@@ -315,11 +333,18 @@ export async function runIndex(
         const BATCH = 24;
         const vectors: Float32Array[] = [];
         for (let b = 0; b < kept.length; b += BATCH) {
+          if (stop()) break;
           const slice = kept.slice(b, b + BATCH);
           report('embed', `${Math.min(b + BATCH, kept.length)}/${kept.length}`);
           const vecs = await embedder.embed(slice.map((c) => asPassage(c.text)));
           vectors.push(...vecs);
         }
+
+        // 🔴 An interrupted file is NOT written: half of its vectors
+        // would mean a document indexed in part, and nothing would ever
+        // say so. It stays out of the registry, so the next run takes
+        // it from the beginning.
+        if (stop()) { interrupted = true; break; }
 
         report('store', 'writing');
         store.putChunks(rel, kept, vectors);
@@ -331,6 +356,7 @@ export async function runIndex(
         });
 
         registry[rel] = current.get(rel)!;
+        processed++;
         // The file is processed and its chunks are already in the
         // database — record that in the registry right away, not an
         // hour later at the end of the walk.
@@ -347,6 +373,13 @@ export async function runIndex(
     // fallen behind if the previous run was interrupted halfway.
     for (const rel of diff.same) registry[rel] = current.get(rel)!;
 
+    if (interrupted) {
+      warnings.push(
+        'interrupted at your request; what was processed is in the index, '
+        + 'the rest is picked up by the next --index',
+      );
+    }
+
     cooc.flush();
     await persist(true);
     onProgress?.({ phase: 'done', done: toIndex.length, total: toIndex.length });
@@ -358,7 +391,13 @@ export async function runIndex(
       same: diff.same.length,
       chunksAdded, chunksRemoved, warnings,
       skipped: skipped.length,
-      summary: describeDiff(diff),
+      interrupted,
+      // 🔴 After a stop describeDiff would report the PLANNED work
+      // ("new 201") while 22 files were done — a number that reads as a
+      // lie. What was actually recorded is reported instead.
+      summary: interrupted
+        ? `interrupted: ${processed} of ${toIndex.length} files processed`
+        : describeDiff(diff),
       tookMs: Date.now() - t0,
     };
   } finally {

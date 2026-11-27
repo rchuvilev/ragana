@@ -138,6 +138,25 @@ which the tests rely on.
 of `--k`: one search serves both, the output takes k and the log takes
 the rest. A log is read later, when re-running the query is expensive.
 
+🔴 **Esc cancels a running command.** It only works in raw mode, which
+is switched on ONLY while the child runs — at the prompts the terminal
+keeps its own line editing. Raw mode also stops the terminal from
+generating SIGINT, so Ctrl+C is handled by hand in the same place;
+forgetting that would silently disable it during the one command long
+enough to want interrupting.
+
+Esc sends SIGTERM, not SIGKILL: `cmdIndex` catches it and `runIndex`
+stops at the nearest safe point (between files and between embedding
+batches, so the answer comes in seconds and not in minutes). An
+interrupted file is NOT written — half its vectors would be a document
+indexed in part with nothing saying so — and stays out of the registry,
+so the next run takes it from the beginning. Exit code 130.
+
+⚠️ The signal handler is installed around `runIndex` ONLY. A
+process-wide one would disable the default behaviour for every other
+command: a search that never checks the flag would simply stop dying on
+SIGTERM, and the cancel would hang instead of cancelling.
+
 ## What is easy to break
 
 - **`npm run typecheck` does not check `src/`.** In `tsconfig.json`
