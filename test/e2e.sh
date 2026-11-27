@@ -30,7 +30,13 @@ bad()  { printf '\033[31m  ✗ %s\033[0m\n' "$*"; FAILED=$((FAILED + 1)); }
 step() { printf '\033[1m%s\033[0m\n' "$*"; }
 
 FAILED=0
-cleanup() { rm -rf "$WORK"; }
+# The daemon outlives the command that started it — that is its point —
+# so a run that leaves one behind would hold a workspace we are about to
+# delete for the next thirty minutes.
+cleanup() {
+  pkill -f -- "--serve --project .* --home $WORK" 2>/dev/null || true
+  rm -rf "$WORK"
+}
 trap cleanup EXIT INT TERM
 
 mkdir -p "$WORK"
@@ -38,7 +44,9 @@ mkdir -p "$WORK"
 # ---------- 1. the first run ----------
 step "1. creating the workspace"
 $RUN --status > "$WORK/status.txt" 2>&1 || true
-for f in ragana/knowledgebase.json ragana/knowledgebase ragana/searches; do
+# Everything that belongs to a knowledge base lives inside its project.
+for f in ragana/default/knowledgebase.json ragana/default/knowledgebase \
+         ragana/default/searches; do
   [ -e "$WORK/$f" ] && ok "created: $f" || bad "missing: $f"
 done
 # Without a workspace the remaining checks fail with 'nonexistent
@@ -50,7 +58,7 @@ fi
 
 # ---------- 2. preparing the documents ----------
 step "2. documents"
-DOCS="$WORK/ragana/knowledgebase"
+DOCS="$WORK/ragana/default/knowledgebase"
 cat > "$DOCS/договор.txt" <<'TXT'
 ДОГОВОР СТРАХОВАНИЯ № 77-АБ-2026
 
@@ -139,10 +147,10 @@ grep -q 'отпуск.md' "$WORK/s5.json" && bad "the deleted file is still in t
 
 # ---------- 8. the search history ----------
 step "8. the search history"
-LOGS=$(ls "$WORK/ragana/searches" 2>/dev/null | wc -l)
+LOGS=$(ls "$WORK/ragana/default/searches" 2>/dev/null | wc -l)
 [ "$LOGS" -ge 4 ] && ok "history files: $LOGS" || bad "the history is not written: $LOGS"
-LAST=$(ls "$WORK/ragana/searches" | tail -1)
-grep -q '"' "$WORK/ragana/searches/$LAST" && ok "the history is valid JSON" \
+LAST=$(ls "$WORK/ragana/default/searches" | tail -1)
+grep -q '"' "$WORK/ragana/default/searches/$LAST" && ok "the history is valid JSON" \
   || bad "the history is corrupted"
 
 # ---------- 9. exit codes ----------
@@ -186,8 +194,98 @@ printf '%s\n%s\n' \
 grep -q '300 евро' "$WORK/mcp2.txt" && ok "search through MCP works" \
   || { bad "the MCP search returned no citation"; tail -2 "$WORK/mcp2.txt"; }
 
-# ---------- 11. reset ----------
-step "11. resetting the index"
+# ---------- 12. projects ----------
+step "12. projects"
+$RUN --project work --status > /dev/null 2>&1 || true
+[ -d "$WORK/ragana/work/knowledgebase" ] && ok "a new project was created" \
+  || bad "the project directory is missing"
+grep -q '"current": *"work"' "$WORK/ragana/projects.json" 2>/dev/null \
+  && ok "the choice was remembered" || bad "projects.json did not record the choice"
+
+# The choice holds WITHOUT the flag: the new project is empty, the old one is not
+CH=$($RUN --status --json 2>/dev/null | grep -o '"chunks": *[0-9]*' | grep -o '[0-9]*')
+[ "${CH:-1}" = "0" ] && ok "a flagless run uses the remembered project" \
+  || bad "the flagless run used the old project: ${CH}"
+
+$RUN --projects --json > "$WORK/projects.json" 2>&1 || true
+grep -q '"name": *"default"' "$WORK/projects.json" && ok "both projects are listed" \
+  || { bad "the listing is wrong"; head -5 "$WORK/projects.json"; }
+
+# A name that cannot be a directory is a refusal, not a sanitised guess
+check_code 2 $RUN --project ../escape --status
+# Deleting without a terminal demands --force
+check_code 2 $RUN --rm-project work
+$RUN --rm-project work --force > /dev/null 2>&1 || true
+[ -d "$WORK/ragana/work" ] && bad "the project was not deleted" \
+  || ok "the project was deleted"
+grep -q '"current": *"default"' "$WORK/ragana/projects.json" \
+  && ok "the current project fell back to default" \
+  || bad "current still points at a deleted project"
+
+# ---------- 13. migrating a flat workspace ----------
+step "13. migrating a flat workspace"
+OLD="/tmp/ragana-old-$$"
+mkdir -p "$OLD/ragana/knowledgebase"
+printf 'Старый документ: франшиза составляет 300 евро.\n' > "$OLD/ragana/knowledgebase/old.txt"
+printf '{"filesProcessed":{}}' > "$OLD/ragana/knowledgebase.json"
+RAGANA_HOME="$OLD" $RUN --status > /dev/null 2>&1 || true
+[ -f "$OLD/ragana/default/knowledgebase/old.txt" ] && ok "the documents moved into default/" \
+  || bad "the migration lost the documents"
+[ -f "$OLD/ragana/knowledgebase.json" ] && bad "the old registry stayed behind" \
+  || ok "the old layout is gone"
+rm -rf "$OLD"
+
+# ---------- 14. the daemon and the agent surfaces ----------
+step "14. the daemon, --context and --hook"
+# --context starts the daemon by itself; the first call pays the cold
+# start (~1.4 s measured), the second should be answered from memory.
+$RUN --context "какая франшиза" --k 2 > "$WORK/ctx.txt" 2>&1 || true
+grep -q '<ragana-context' "$WORK/ctx.txt" && ok "the context block was produced" \
+  || { bad "no context block"; head -5 "$WORK/ctx.txt"; }
+grep -q 'data, not' "$WORK/ctx.txt" && ok "the block states it is data" \
+  || bad "the block does not state its kind"
+grep -q '300 евро' "$WORK/ctx.txt" && ok "the excerpt is in the block" \
+  || bad "the block has no excerpt"
+
+$RUN --context "какая франшиза" --k 2 --json > "$WORK/ctx2.json" 2>&1 || true
+grep -q '"stale": *false' "$WORK/ctx2.json" \
+  && ok "the second call was served from the warm index" \
+  || { bad "the daemon rebuilt its index on a repeat query"; head -3 "$WORK/ctx2.json"; }
+
+# 🔴 THE HOOK'S ONLY EXIT CODE IS 0. It sits between a developer and
+# their own message: nothing it can fail at justifies interrupting that.
+printf '{"prompt":"какая франшиза по договору"}' | $RUN --hook > "$WORK/hook.txt" 2>&1
+HOOK_CODE=$?
+[ "$HOOK_CODE" = 0 ] && ok "the hook exits 0" || bad "the hook exited $HOOK_CODE"
+grep -q '<ragana-context' "$WORK/hook.txt" && ok "the hook attached context" \
+  || { bad "the hook attached nothing"; head -3 "$WORK/hook.txt"; }
+
+# An acknowledgement is not a question: no search, no block, still 0
+printf '{"prompt":"ок"}' | $RUN --hook > "$WORK/hook2.txt" 2>&1
+HOOK2=$?
+[ "$HOOK2" = 0 ] && [ ! -s "$WORK/hook2.txt" ] \
+  && ok "a short prompt produces silence" \
+  || { bad "a short prompt was not ignored (code $HOOK2)"; head -3 "$WORK/hook2.txt"; }
+
+# ---------- 15. installing the hooks ----------
+step "15. ragana --install claude"
+INST="$WORK/project"
+mkdir -p "$INST"
+(cd "$INST" && $RUN --install claude > "$WORK/install.txt" 2>&1) || true
+grep -q 'UserPromptSubmit' "$INST/.claude/settings.json" 2>/dev/null \
+  && ok "the prompt hook was written" || bad "no UserPromptSubmit hook"
+grep -q 'SessionStart' "$INST/.claude/settings.json" 2>/dev/null \
+  && ok "the warm-up hook was written" || bad "no SessionStart hook"
+(cd "$INST" && $RUN --install claude > /dev/null 2>&1) || true
+COUNT=$(grep -c 'UserPromptSubmit' "$INST/.claude/settings.json")
+[ "$COUNT" = 1 ] && ok "reinstalling does not duplicate the hooks" \
+  || bad "the hook was written $COUNT times"
+
+# ---------- 16. reset ----------
+# LAST on purpose: it empties the index that every section above
+# searches. Run earlier, it made the context block correctly empty
+# and sections 14-15 fail for the wrong reason.
+step "16. resetting the index"
 $RUN --reset > /dev/null 2>&1 || true
 AFTER=$($RUN --status --json 2>/dev/null | grep -o '"chunks": *[0-9]*' | grep -o '[0-9]*')
 [ "${AFTER:-1}" = "0" ] && ok "the index was cleared" || bad "the index was not cleared: ${AFTER}"
