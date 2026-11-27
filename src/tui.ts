@@ -48,6 +48,10 @@ async function runChild(
     env: { ...process.env, RAGANA_PLAIN_PROGRESS: '1' },
   });
 
+  // 🔴 THE CAP USED TO BE 200 LINES, and a search over a large base
+  // overflowed it: five citations of ~900 characters each are more than
+  // a hundred lines, so the beginning — the best-ranked citations — was
+  // dropped before anything was printed.
   const lastLines: string[] = [];
   const pump = async (stream: ReadableStream<Uint8Array>) => {
     const reader = stream.getReader();
@@ -63,7 +67,7 @@ async function runChild(
         const clean = line.replace(/\x1b\[[0-9;]*m/g, '').trim();
         if (!clean) continue;
         lastLines.push(clean);
-        if (lastLines.length > 200) lastLines.shift();
+        if (lastLines.length > 2000) lastLines.shift();
         onLine(clean);
       }
     }
@@ -236,9 +240,16 @@ export async function runTui(layout: Layout): Promise<number> {
 
     let args: string[];
     if (item.action === 'search') {
+      console.log(C.dim('  modifiers work right in the line: --k 20, --mode vector, --no-expand'));
+      console.log();
       const prompt = (await ask('  query: ')).trim();
       if (!prompt) continue;
-      args = ['--search', prompt];
+      // The words are passed as SEPARATE arguments rather than one
+      // string: that is what makes the modifiers work. parseArgs takes
+      // the prompt up to the next flag, so a trailing `--k 20` is
+      // parsed as a flag. Without this the TUI had no way to ask for
+      // more than the default five citations.
+      args = ['--search', ...prompt.split(/\s+/)];
     } else if (item.action === 'add') {
       console.log(C.dim('  path to a folder or file outside the knowledge base'));
       console.log();
@@ -267,9 +278,16 @@ export async function runTui(layout: Layout): Promise<number> {
     const { code, lastLines } = await runChild(args, onLine);
     process.stdout.write('\r\x1b[2K');
 
-    // The last lines are the command's outcome, and that is what we show
-    const tail = lastLines.slice(-14);
-    for (const l of tail) console.log(`  ${l}`);
+    // 🔴 FOR A SEARCH THE OUTPUT IS THE RESULT, not a summary, so it is
+    // shown WHOLE. The fixed tail of 14 lines left exactly one citation
+    // on the screen out of the five found — and the "5 citations in
+    // 48 ms" line underneath made it look as if the search itself had
+    // failed to find them.
+    //
+    // For the other commands the tail stays: indexing prints hundreds
+    // of progress lines, and only the summary at the end matters.
+    const shown = item.action === 'search' ? lastLines : lastLines.slice(-14);
+    for (const l of shown) console.log(`  ${l}`);
     console.log();
     console.log(code === 0
       ? C.g(`  done in ${humanEta(Math.round((Date.now() - started) / 1000))}`)
