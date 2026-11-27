@@ -19,6 +19,17 @@ import { toolStatus } from './tools.ts';
 import { assetStatus, REMOTE_MODEL } from './setup.ts';
 import type { Embedder } from './types.ts';
 
+/**
+ * How many citations go into searches/*.json regardless of --k.
+ *
+ * The log is not the output: it is read later, by hand or by another
+ * tool, and there a wider net costs nothing while a missing hit cannot
+ * be recovered — the search would have to be run again. Fifty is a
+ * bound rather than a wish: without one, a query over a large base
+ * would drag the whole ranked list into the file.
+ */
+export const LOG_CITATIONS = 50;
+
 /** Exit codes — part of the contract for pipelines. */
 export const EXIT = {
   ok: 0,
@@ -257,16 +268,22 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
       searcher.setCooccurrence(new Cooccurrence(layout.dbFile));
     }
 
+    const k = Number(flags.k ?? 5);
+    // The search runs once for the WIDER of the two numbers: the log
+    // takes up to LOG_CITATIONS, the output takes k. Running it twice
+    // would pay for the query embedding twice over.
     const res = await searcher.search(prompt, {
-      k: Number(flags.k ?? 5),
+      k: Math.max(k, LOG_CITATIONS),
       expand: flags['no-expand'] !== true,
       mode: str(flags.mode, 'hybrid') as 'hybrid' | 'vector' | 'lexical',
       ...(flags['min-score'] ? { minScore: Number(flags['min-score']) } : {}),
     });
+    const shown = res.citations.slice(0, k);
 
     const logFile = await writeSearchLog(
       layout.searchesDir, prompt,
-      res.citations.map((c) => ({ path: sourceOf(c.chunk), text: c.chunk.text })),
+      res.citations.slice(0, LOG_CITATIONS)
+        .map((c) => ({ path: sourceOf(c.chunk), text: c.chunk.text })),
     );
 
     if (flags.json) {
@@ -277,7 +294,7 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
         added: res.added,
         tookMs: res.tookMs,
         log: logFile,
-        citations: res.citations.map((c) => ({
+        citations: shown.map((c) => ({
           path: c.chunk.path,
           label: c.chunk.label ?? null,
           page: c.chunk.page ?? null,
@@ -288,7 +305,7 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
           text: c.chunk.text,
         })),
       }, null, 2));
-      return res.citations.length > 0 ? EXIT.ok : EXIT.notFound;
+      return shown.length > 0 ? EXIT.ok : EXIT.notFound;
     }
 
     // The split is shown: otherwise the results for a compound question
@@ -298,13 +315,13 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
     }
     if (res.added.length) console.log(C.dim(`+ ${res.added.join(' ')}`));
 
-    if (res.citations.length === 0) {
+    if (shown.length === 0) {
       console.log(C.y('nothing found'));
       return EXIT.notFound;
     }
 
     console.log();
-    res.citations.forEach((c, i) => {
+    shown.forEach((c, i) => {
       const via = c.via === 'hybrid' ? C.g('both')
         : c.via === 'lexical' ? C.y('words') : C.c('meaning');
       console.log(
@@ -314,7 +331,11 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
       console.log(`    ${c.chunk.text.replace(/\n/g, '\n    ')}`);
       console.log();
     });
-    console.log(C.dim(`${res.citations.length} citations in ${res.tookMs} ms · ${logFile}`));
+    console.log(C.dim(
+      `${shown.length} citations in ${res.tookMs} ms · ${logFile}`
+      + (res.citations.length > shown.length
+        ? ` (${res.citations.length} in the log)` : ''),
+    ));
     if (res.dropped.length) {
       console.log(C.r(`dangling references: ${res.dropped.length} — reindex`));
     }

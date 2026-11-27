@@ -118,6 +118,26 @@ is protected from cycles by real paths. A transcript's path is built as
 folder link it lands next to the original, while for a file link it
 stays in `knowledgebase`. When changing paths, preserve that property.
 
+### The TUI and input
+
+The TUI runs the binary as a child process and prints what it writes.
+For `--search` the output IS the result, so it is shown whole and
+paginated a screenful at a time; for the other commands only the tail
+matters. The typed query is passed as SEPARATE arguments, which is what
+makes trailing flags (`--k 20`, `--mode vector`) parse — and why the TUI
+can default to `--k 10` while the CLI keeps 5.
+
+🔴 A multi-line paste is held together by bracketed paste
+(`\x1b[?2004h`, the `\x1b[200~`/`\x1b[201~` markers). Without it the
+first line became the query and every other line was read as an answer
+to the following prompts. The markers are deterministic and only appear
+in a terminal, so feeding the TUI from a pipe still works line by line —
+which the tests rely on.
+
+`searches/*.json` keeps up to `LOG_CITATIONS` (50) citations regardless
+of `--k`: one search serves both, the output takes k and the log takes
+the rest. A log is read later, when re-running the query is expensive.
+
 ## What is easy to break
 
 - **`npm run typecheck` does not check `src/`.** In `tsconfig.json`

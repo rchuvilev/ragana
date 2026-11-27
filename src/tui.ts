@@ -175,18 +175,75 @@ const waiting: Array<(line: string) => void> = [];
 let pumping = false;
 let streamEnded = false;
 
+/**
+ * Bracketed paste: the terminal wraps pasted text in these markers.
+ *
+ * 🔴 WITHOUT THIS A MULTI-LINE PASTE FELL APART. A pasted question of
+ * ten lines became: the first line as the query, and every remaining
+ * line as an answer to the following prompts — so the menu redrew
+ * itself a dozen times while the search ran on the first line alone.
+ * It looked like a crash, although nothing had crashed.
+ *
+ * The markers are the deterministic way to tell a paste from typing:
+ * no timing heuristics, and a pipe is not affected at all (no terminal
+ * means no markers), so feeding the TUI from a script still works line
+ * by line.
+ */
+const PASTE_ON = '\x1b[200~';
+const PASTE_OFF = '\x1b[201~';
+/** Lines of a paste in progress; null means we are not inside one. */
+let pasted: string[] | null = null;
+
+/** One finished input line (a whole paste counts as one). */
+function emit(line: string): void {
+  const waiter = waiting.shift();
+  if (waiter) waiter(line);
+  else readyLines.push(line);
+}
+
 async function pumpStdin(): Promise<void> {
   if (pumping) return;
   pumping = true;
   for await (const chunk of process.stdin) {
     stdinBuffer += decoder.decode(chunk as Uint8Array, { stream: true });
-    let idx: number;
-    while ((idx = stdinBuffer.indexOf('\n')) >= 0) {
-      const line = stdinBuffer.slice(0, idx).replace(/\r$/, '');
-      stdinBuffer = stdinBuffer.slice(idx + 1);
-      const waiter = waiting.shift();
-      if (waiter) waiter(line);
-      else readyLines.push(line);
+
+    // A paste can arrive without a trailing newline, so the markers are
+    // handled on the raw buffer rather than line by line.
+    for (;;) {
+      if (pasted === null) {
+        const start = stdinBuffer.indexOf(PASTE_ON);
+        const nl = stdinBuffer.indexOf('\n');
+        if (start >= 0 && (nl < 0 || start < nl)) {
+          stdinBuffer = stdinBuffer.slice(0, start) + stdinBuffer.slice(start + PASTE_ON.length);
+          pasted = [];
+          continue;
+        }
+        if (nl < 0) break;
+        const line = stdinBuffer.slice(0, nl).replace(/\r$/, '');
+        stdinBuffer = stdinBuffer.slice(nl + 1);
+        emit(line);
+        continue;
+      }
+
+      // Inside a paste: collect everything up to the closing marker
+      const end = stdinBuffer.indexOf(PASTE_OFF);
+      if (end >= 0) {
+        pasted.push(stdinBuffer.slice(0, end));
+        stdinBuffer = stdinBuffer.slice(end + PASTE_OFF.length);
+        // Newlines become spaces: a question is one line, and the
+        // leftovers must not turn into menu commands.
+        const text = pasted.join('').replace(/\s*\n\s*/g, ' ').trim();
+        pasted = null;
+        emit(text);
+        // The terminal sends its own newline after the paste; it would
+        // otherwise read as an empty answer to the next prompt.
+        if (stdinBuffer.startsWith('\r')) stdinBuffer = stdinBuffer.slice(1);
+        if (stdinBuffer.startsWith('\n')) stdinBuffer = stdinBuffer.slice(1);
+        continue;
+      }
+      pasted.push(stdinBuffer);
+      stdinBuffer = '';
+      break;
     }
   }
   // The stream closed: release everyone waiting, otherwise the process hangs
@@ -207,7 +264,35 @@ function closeReader(): void {
   for (const w of waiting.splice(0)) w('');
 }
 
+/**
+ * Prints the lines a screenful at a time.
+ *
+ * Ten citations are a few hundred lines; without pagination the first
+ * ones scroll out of reach before anything can be read.
+ */
+async function paginate(lines: string[]): Promise<void> {
+  const rows = Math.max(10, (process.stdout.rows ?? 24) - 4);
+  for (let i = 0; i < lines.length; i += rows) {
+    for (const l of lines.slice(i, i + rows)) console.log(`  ${l}`);
+    const left = lines.length - (i + rows);
+    if (left <= 0) break;
+    const answer = await ask(C.dim(`  — ${left} more lines: Enter, q — stop `));
+    if (answer.trim().toLowerCase() === 'q') {
+      console.log(C.dim(`  (${left} lines skipped)`));
+      break;
+    }
+  }
+}
+
 export async function runTui(layout: Layout): Promise<number> {
+  // Bracketed paste: see the comment at PASTE_ON. Only in a terminal —
+  // a pipe neither understands nor needs the markers.
+  const bracketed = process.stdout.isTTY === true;
+  if (bracketed) process.stdout.write('\x1b[?2004h');
+  const stopBracketed = () => {
+    if (bracketed) process.stdout.write('\x1b[?2004l');
+  };
+
   for (;;) {
     clear();
     const stats = readStats(layout);
@@ -222,12 +307,14 @@ export async function runTui(layout: Layout): Promise<number> {
     // leaving, the loop would spin forever and eat the processor.
     if (choice === '' && !process.stdin.isTTY) {
       closeReader();
+      stopBracketed();
       return 0;
     }
     const item = MENU.find((m) => m.key === choice);
     if (!item) continue;
     if (item.action === 'quit') {
       closeReader();
+      stopBracketed();
       clear();
       return 0;
     }
@@ -249,7 +336,13 @@ export async function runTui(layout: Layout): Promise<number> {
       // the prompt up to the next flag, so a trailing `--k 20` is
       // parsed as a flag. Without this the TUI had no way to ask for
       // more than the default five citations.
-      args = ['--search', ...prompt.split(/\s+/)];
+      const words = prompt.split(/\s+/);
+      // Ten by default rather than the CLI's five: in the TUI the result
+      // is read on screen, and five citations turned out to hide real
+      // material on a base of twenty thousand chunks. An explicit --k in
+      // the line still wins.
+      const explicitK = words.includes('--k');
+      args = ['--search', ...words, ...(explicitK ? [] : ['--k', '10'])];
     } else if (item.action === 'add') {
       console.log(C.dim('  path to a folder or file outside the knowledge base'));
       console.log();
@@ -286,8 +379,11 @@ export async function runTui(layout: Layout): Promise<number> {
     //
     // For the other commands the tail stays: indexing prints hundreds
     // of progress lines, and only the summary at the end matters.
-    const shown = item.action === 'search' ? lastLines : lastLines.slice(-14);
-    for (const l of shown) console.log(`  ${l}`);
+    if (item.action === 'search') {
+      await paginate(lastLines);
+    } else {
+      for (const l of lastLines.slice(-14)) console.log(`  ${l}`);
+    }
     console.log();
     console.log(code === 0
       ? C.g(`  done in ${humanEta(Math.round((Date.now() - started) / 1000))}`)

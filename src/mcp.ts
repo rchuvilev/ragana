@@ -11,6 +11,7 @@
 // lines of work.
 
 import { ensureWorkspace, writeSearchLog } from './workspace.ts';
+import { LOG_CITATIONS } from './commands.ts';
 import { RagStore } from './store.ts';
 import type { Embedder } from './types.ts';
 
@@ -143,24 +144,30 @@ export async function runMcp(makeEmbedder: (db: string) => Promise<Embedder>): P
             const searcher = new Searcher(store, await getEmbedder());
             searcher.setDocsDir(layout.docsDir);
 
+            const limit = Math.min(20, Math.max(1, Number(args.limit ?? 5)));
+            // The same deal as in the CLI: the model gets `limit`
+            // citations, the log keeps up to LOG_CITATIONS of them, from
+            // one search. See the comment in commands.ts.
             const res = await searcher.search(query, {
-              k: Math.min(20, Math.max(1, Number(args.limit ?? 5))),
+              k: Math.max(limit, LOG_CITATIONS),
               mode: (typeof args.mode === 'string' ? args.mode : 'hybrid') as never,
             });
+            const shown = res.citations.slice(0, limit);
 
             await writeSearchLog(
               layout.searchesDir, query,
-              res.citations.map((c) => ({ path: sourceOf(c.chunk), text: c.chunk.text })),
+              res.citations.slice(0, LOG_CITATIONS)
+                .map((c) => ({ path: sourceOf(c.chunk), text: c.chunk.text })),
             );
 
-            if (res.citations.length === 0) {
+            if (shown.length === 0) {
               reply(req.id, toolText('Nothing found for the query: ' + query));
               return;
             }
 
             reply(req.id, toolText(JSON.stringify({
               query: res.query,
-              citations: res.citations.map((c) => ({
+              citations: shown.map((c) => ({
                 path: c.chunk.path,
                 location: c.chunk.label
                   ?? (c.chunk.page !== undefined ? `p. ${c.chunk.page}` : null),
