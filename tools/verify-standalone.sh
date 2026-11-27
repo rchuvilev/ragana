@@ -10,6 +10,8 @@ set -e
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="${1:-$ROOT/dist/ragana}"
+# The daemon outlives the command that starts it; it must not survive
+# the workspace this check is about to delete.
 WORK="/tmp/ragana-verify-$$"
 HIDDEN="/tmp/ragana-hidden-$$"
 
@@ -20,6 +22,7 @@ ok()  { printf '\033[32m  ✓ %s\033[0m\n' "$*"; }
 bad() { printf '\033[31m  ✗ %s\033[0m\n' "$*"; }
 
 cleanup() {
+  pkill -f -- "--serve --project .* --home $WORK" 2>/dev/null || true
   [ -d "$HIDDEN/models" ] && mv "$HIDDEN/models" "$ROOT/models" 2>/dev/null || true
   [ -d "$HIDDEN/node_modules" ] && mv "$HIDDEN/node_modules" "$ROOT/node_modules" 2>/dev/null || true
   rm -rf "$HIDDEN" "$WORK"
@@ -41,7 +44,7 @@ FAILED=0
 
 say "1. creating the workspace"
 if "$BIN" --status > /dev/null 2>&1; then
-  [ -f "$WORK/ragana/knowledgebase.json" ] && ok "the layout was created" \
+  [ -f "$WORK/ragana/default/knowledgebase.json" ] && ok "the layout was created" \
     || { bad "no knowledgebase.json"; FAILED=1; }
 else
   bad "--status did not work"
@@ -53,7 +56,7 @@ fi
 
 say "2. indexing (exercises the whole model)"
 printf 'Франшиза составляет 300 евро за каждый страховой случай.\n' \
-  > "$WORK/ragana/knowledgebase/check.txt"
+  > "$WORK/ragana/default/knowledgebase/check.txt"
 if "$BIN" --index --quiet > "$WORK/index.log" 2>&1; then
   # We expect 2 files: our check file plus the README.md that is placed
   # when the workspace is created. A strict check for "new 1" failed for
@@ -76,7 +79,7 @@ else
 fi
 
 say "4. the search history"
-COUNT=$(ls "$WORK/ragana/searches" 2>/dev/null | wc -l)
+COUNT=$(ls "$WORK/ragana/default/searches" 2>/dev/null | wc -l)
 [ "$COUNT" -ge 1 ] && ok "history records: $COUNT" \
   || { bad "the history is not written"; FAILED=1; }
 
@@ -86,6 +89,17 @@ if "$BIN" --nonexistent > "$WORK/bad.log" 2>&1; then
 else
   grep -q 'unknown flags' "$WORK/bad.log" && ok "refused with a hint" \
     || { bad "an unexpected error"; cat "$WORK/bad.log"; FAILED=1; }
+fi
+
+say "6. the daemon spawns itself out of the binary"
+# The client re-runs process.execPath — which here is the binary, with
+# no node_modules and no models on disk. If that path were wrong the
+# agent surfaces would silently return nothing.
+if "$BIN" --context "какая франшиза" --k 2 > "$WORK/context.txt" 2>&1; then
+  grep -q '300 евро' "$WORK/context.txt" && ok "the context block came back" \
+    || { bad "the block has no excerpt"; head -5 "$WORK/context.txt"; FAILED=1; }
+else
+  bad "--context crashed"; tail -3 "$WORK/context.txt"; FAILED=1
 fi
 
 echo

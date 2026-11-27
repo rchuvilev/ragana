@@ -16,7 +16,10 @@ WORK="/tmp/ragana-e2e-$$"
 
 # How to run: either the binary or the sources
 if [ -n "$BIN" ]; then
-  RUN="$BIN"
+  # Absolute, because section 15 runs the program from another directory
+  # (--install writes into the CURRENT one) and a relative path like
+  # dist-mac-silicon/ragana stops resolving after the cd.
+  RUN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
 else
   RUN="bun run $ROOT/src/main.ts"
   # RAGANA_LIB_ROOT is no longer needed: the model and the runtime are
