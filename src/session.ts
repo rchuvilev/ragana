@@ -1,5 +1,6 @@
-// One search path, shared by every consumer: --search, --context,
-// --hook and MCP.
+// One search path, shared by every consumer: --search, --context and
+// --hook — and through the first two, by the skill the model reaches
+// for.
 //
 // WHY NOT A RESIDENT DAEMON. One was built and measured, and the
 // numbers killed it:
@@ -14,10 +15,10 @@
 // so the ~400 lines of socket, idle timer, stale-file recovery and
 // per-project process were deleted and every call pays 1.4 s instead.
 //
-// What survives from that work is the reuse INSIDE a process: an MCP
-// server is long-lived by nature, so it builds the index once and
-// rebuilds only when the indexer stamps a new generation. A one-shot
-// CLI call builds it once and exits.
+// Every consumer is now a one-shot process — the MCP server, which was
+// the only long-lived one, is gone too (the skill calls this program as
+// a tool instead). So a session builds its index once and exits with
+// it; there is nothing to invalidate and no staleness to track.
 
 import { RagStore } from './store.ts';
 import { writeSearchLog, type Layout } from './workspace.ts';
@@ -71,38 +72,11 @@ export class SearchSession {
   private store: RagStore | null = null;
   private embedder: Embedder | null = null;
   private searcher: Searcher | null = null;
-  /** The index generation the in-memory index was built from. */
-  private builtFrom = '';
 
   constructor(
     private layout: Layout,
     private makeEmbedder: (dbFile: string) => Promise<Embedder>,
   ) {}
-
-  /**
-   * What the in-memory index was built from.
-   *
-   * 🔴 FILE TIMES ARE USELESS HERE, and both obvious variants were
-   * tried. The mtime of ragana-db.sqlite never moves, because the
-   * database runs in `journal_mode = WAL` and an --index run appends to
-   * the -wal file. Watching the -wal instead made a long-lived process
-   * rebuild on EVERY request, because the embedding cache
-   * (src/cache.ts) shares the same database and writes the query's
-   * vector on every search — the process was invalidating itself.
-   *
-   * So freshness keys on the INDEX: the generation the indexer stamps
-   * at the end of a run, which is the only event that changes what is
-   * searched. A database indexed before generations existed falls back
-   * to the chunk count, which at least catches additions and deletions.
-   */
-  private generation(): string {
-    if (!this.store) return '';
-    try {
-      return this.store.getMeta('generation') ?? `n${this.store.chunkCount()}`;
-    } catch {
-      return '';
-    }
-  }
 
   /** How many chunks are indexed — without building anything. */
   chunkCount(): number {
@@ -112,7 +86,7 @@ export class SearchSession {
 
   private async build(opts: SessionSearchOptions): Promise<void> {
     this.store ??= new RagStore(this.layout.dbFile, 384);
-    if (this.searcher && this.generation() === this.builtFrom) return;
+    if (this.searcher) return;
 
     // Measured on a real base: the model 812 ms, reading the chunks
     // plus building the index 490 ms, the search itself 8 ms. Nearly
@@ -134,7 +108,6 @@ export class SearchSession {
       const { Cooccurrence } = await import('./cooccurrence.ts');
       this.searcher.setCooccurrence(new Cooccurrence(this.layout.dbFile));
     }
-    this.builtFrom = this.generation();
   }
 
   async search(query: string, opts: SessionSearchOptions = {}): Promise<SearchOutcome> {

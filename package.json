@@ -20,7 +20,6 @@
     "dev": "bun run src/main.ts",
     "dev:gui": "bun run src/main.ts --gui",
     "dev:index": "bun run src/main.ts --index",
-    "dev:mcp": "bun run src/main.ts --mcp",
     "dev:search": "bun run src/main.ts --search",
     "dev:status": "bun run src/main.ts --status",
     "dev:web": "bun scripts/build-webpage.ts && python3 -m http.server 8080 --directory dist-webpage",

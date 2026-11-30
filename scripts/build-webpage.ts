@@ -204,7 +204,7 @@ await Bun.write(join(dist, 'README.md'), [
   '| the index | IndexedDB | `ragana-db.sqlite` |',
   '| search history | IndexedDB | `searches/*.json` files |',
   '| `*.md` transcripts | not created | next to the original |',
-  '| agent integration | none | MCP over stdio |',
+  '| agent integration | none | a prompt hook and a skill |',
   '',
   'Transcripts are not written on the web as a matter of principle:',
   '`showDirectoryPicker` grants READ-ONLY access, and writing next to the',

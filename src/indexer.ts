@@ -382,13 +382,6 @@ export async function runIndex(
 
     cooc.flush();
     await persist(true);
-    // The generation a long-lived process watches (src/session.ts). It
-    // is stamped HERE, at the end of a run, because indexing is the
-    // only event that changes what is searched — the embedding cache
-    // shares this database and writes on every query, so anything
-    // derived from the file itself would invalidate the daemon's index
-    // on every search instead.
-    store.setMeta('generation', String(Date.now()));
     onProgress?.({ phase: 'done', done: toIndex.length, total: toIndex.length });
 
     return {

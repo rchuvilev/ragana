@@ -53,17 +53,3 @@ test('dropping a vocabulary that was never built is harmless', async () => {
   expect(store.chunkCount()).toBe(0);
   store.close();
 });
-
-test('the generation a long-lived process watches survives a reopen', async () => {
-  // src/session.ts keys its freshness on this value, so it has to be a
-  // plain persisted string and nothing cleverer.
-  const file = await dbPath();
-  const store = new RagStore(file, 4);
-  expect(store.getMeta('generation')).toBeNull();
-  store.setMeta('generation', '1764250000000');
-  store.close();
-
-  const again = new RagStore(file, 4);
-  expect(again.getMeta('generation')).toBe('1764250000000');
-  again.close();
-});

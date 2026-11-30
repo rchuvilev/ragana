@@ -16,7 +16,7 @@ WORK="/tmp/ragana-e2e-$$"
 
 # How to run: either the binary or the sources
 if [ -n "$BIN" ]; then
-  # Absolute, because section 15 runs the program from another directory
+  # Absolute, because the install section runs the program from another directory
   # (--install writes into the CURRENT one) and a relative path like
   # dist-mac-silicon/ragana stops resolving after the cd.
   RUN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
@@ -155,7 +155,7 @@ step "9. exit codes (the pipeline contract)"
 # 🔴 set -e aborts the script on ANY non-zero code, while here a
 # non-zero code is the expected outcome. The check goes through a
 # function with explicit suppression: otherwise the test silently ended
-# on the very first command and sections 9-11 simply never ran (visible
+# on the very first command and the sections after it simply never ran (visible
 # from the truncated output).
 check_code() {
   expected="$1"; shift
@@ -173,26 +173,8 @@ check_code 2 $RUN --nonexistent
 check_code 4 $RUN --search "квазимодокракозябра"
 check_code 0 $RUN --help
 
-# ---------- 10. MCP ----------
-step "10. the MCP server"
-printf '%s\n%s\n' \
-  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
-  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-  | $RUN --mcp > "$WORK/mcp.txt" 2>&1 || true
-grep -q '"protocolVersion"' "$WORK/mcp.txt" && ok "initialize answers" \
-  || bad "MCP does not initialise"
-grep -q 'search_documents' "$WORK/mcp.txt" && ok "the tools are announced" \
-  || bad "the tools are not announced"
-
-printf '%s\n%s\n' \
-  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
-  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_documents","arguments":{"query":"франшиза","limit":2}}}' \
-  | $RUN --mcp > "$WORK/mcp2.txt" 2>&1 || true
-grep -q '300 евро' "$WORK/mcp2.txt" && ok "search through MCP works" \
-  || { bad "the MCP search returned no citation"; tail -2 "$WORK/mcp2.txt"; }
-
-# ---------- 12. projects ----------
-step "12. projects"
+# ---------- 10. projects ----------
+step "10. projects"
 $RUN --project work --status > /dev/null 2>&1 || true
 [ -d "$WORK/ragana/work/knowledgebase" ] && ok "a new project was created" \
   || bad "the project directory is missing"
@@ -219,8 +201,8 @@ grep -q '"current": *"default"' "$WORK/ragana/projects.json" \
   && ok "the current project fell back to default" \
   || bad "current still points at a deleted project"
 
-# ---------- 13. migrating a flat workspace ----------
-step "13. migrating a flat workspace"
+# ---------- 11. migrating a flat workspace ----------
+step "11. migrating a flat workspace"
 OLD="/tmp/ragana-old-$$"
 mkdir -p "$OLD/ragana/knowledgebase"
 printf 'Старый документ: франшиза составляет 300 евро.\n' > "$OLD/ragana/knowledgebase/old.txt"
@@ -232,8 +214,8 @@ RAGANA_HOME="$OLD" $RUN --status > /dev/null 2>&1 || true
   || ok "the old layout is gone"
 rm -rf "$OLD"
 
-# ---------- 14. the agent surfaces ----------
-step "14. --context and --hook"
+# ---------- 12. the agent surfaces ----------
+step "12. --context and --hook"
 # Every call is cold: the search runs in the command's own process.
 # Measured on a base of 20 510 chunks that is ~1.4 s and 2.4 GB of peak
 # memory — the reason there is no daemon (src/session.ts).
@@ -282,8 +264,8 @@ $RUN --search "какая франшиза" --json > "$WORK/s6.json" 2>&1 || tru
 grep -q '300 евро' "$WORK/s6.json" && ok "an explicit search is not filtered" \
   || bad "the agreement rule leaked into --search"
 
-# ---------- 15. installing the hooks ----------
-step "15. ragana --install claude"
+# ---------- 13. installing the hooks ----------
+step "13. ragana --install claude"
 INST="$WORK/project"
 mkdir -p "$INST"
 (cd "$INST" && $RUN --install claude > "$WORK/install.txt" 2>&1) || true
@@ -295,16 +277,28 @@ grep -q 'UserPromptSubmit' "$INST/.claude/settings.json" 2>/dev/null \
 grep -q 'SessionStart' "$INST/.claude/settings.json" 2>/dev/null \
   && bad "a SessionStart hook was written for a daemon that no longer exists" \
   || ok "no daemon hook"
+
+# The skill is the other half: the hook never asks, the skill is
+# reached for — and only something that reads the prompt can tell a
+# command from a question.
+SKILL="$INST/.claude/skills/ragana-search/SKILL.md"
+[ -f "$SKILL" ] && ok "the skill was written" || bad "no skill"
+grep -q -- '--context' "$SKILL" 2>/dev/null && ok "the skill calls --context" \
+  || bad "the skill does not teach the current call"
+grep -q -- "--project default" "$SKILL" 2>/dev/null \
+  && ok "the skill knows which project" || bad "the skill has no project"
+grep -q '{{RAGANA}}' "$SKILL" 2>/dev/null \
+  && bad "a placeholder was left in the skill" || ok "the placeholder was substituted"
 (cd "$INST" && $RUN --install claude > /dev/null 2>&1) || true
 COUNT=$(grep -c 'UserPromptSubmit' "$INST/.claude/settings.json")
 [ "$COUNT" = 1 ] && ok "reinstalling does not duplicate the hooks" \
   || bad "the hook was written $COUNT times"
 
-# ---------- 16. reset ----------
+# ---------- 14. reset ----------
 # LAST on purpose: it empties the index that every section above
 # searches. Run earlier, it made the context block correctly empty
 # and sections 14-15 fail for the wrong reason.
-step "16. resetting the index"
+step "14. resetting the index"
 $RUN --reset > /dev/null 2>&1 || true
 AFTER=$($RUN --status --json 2>/dev/null | grep -o '"chunks": *[0-9]*' | grep -o '[0-9]*')
 [ "${AFTER:-1}" = "0" ] && ok "the index was cleared" || bad "the index was not cleared: ${AFTER}"

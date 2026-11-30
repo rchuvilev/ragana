@@ -126,7 +126,7 @@ describe('renderContext', () => {
   });
 
   test('an explicit search is not filtered', () => {
-    // --search, MCP and --context --json: there somebody asked, and a
+    // --search and --context --json: there somebody asked, and a
     // weak lead is worth seeing.
     const noise = [cite({ path: 'weak.md', via: 'lexical', score: 0.0164 })];
     expect(renderContext(res(noise), 'q', { requireAgreement: false }))

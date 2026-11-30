@@ -36,7 +36,7 @@ node test/eval.mjs --dir ~/Documents   # search quality on a labelled set
 ```
 
 **Bun is the ONLY runtime for shipped code.** The binary, the npx
-package, the TUI and MCP all run on it: one store
+package and the TUI all run on it: one store
 (`bun:sqlite`), one indexing path, one search path, no second
 implementation of anything. It sits in `dependencies`, so
 `node_modules/.bin/bun` exists and npm scripts run through the project's
@@ -92,8 +92,12 @@ platform-specific (see `src/sqlite-kv.ts`).
 - **`web/app.js`** → `core/engine.mjs` + `core/store.mjs` (IndexedDB).
   The same files are copied into the APK and the extension — not
   duplicated.
-- **`src/mcp.ts`** → MCP over stdio, the protocol written by hand (three
-  methods) so no SDK has to be embedded into the binary.
+- **`src/main.ts` again, as a tool** — the `ragana-search` skill runs
+  `--context` / `--search --json` as a command. 🔴 There used to be an
+  `src/mcp.ts` here (a hand-written stdio server) on the argument that a
+  model should not parse text output. It was removed: the skill calls
+  the binary, `--context` already prints a block built for a model to
+  read, and one protocol fewer has to be kept alive.
 
 ### KvStore — what makes the core reusable
 
@@ -237,11 +241,10 @@ resident was the worse deal, and ~400 lines of socket, idle timer,
 stale-file recovery and per-project process went with it.
 
 `src/session.ts` is what remains: one search path shared by `--search`,
-`--context`, `--hook` and MCP. It also keeps the one piece of the
-daemon that was worth having — **reuse inside a process**. An MCP
-server is long-lived by nature, so it builds the index once and
-rebuilds only on a new generation; two `tools/call` searches cost the
-same 1.29 s as one, measured.
+`--context` and `--hook` — and through the first two, by the skill.
+Every consumer is a one-shot process now that MCP is gone, so a session
+builds its index once and exits with it; there is nothing to invalidate
+and no staleness to track.
 
 ### Where the memory goes
 
@@ -317,7 +320,7 @@ attached ~3 KB to every prompt. Measured on the real base:
 The junk is recognisable by its score: 0.0164 is exactly 1/(60+1), the
 RRF value of a rank-1 hit found by ONE arm, while a real hit reaches
 ~0.031 because both arms ranked it. The rule applies ONLY to the
-automatic path (`--hook`, `--context`): `--search`, MCP and `--context
+automatic path (`--hook`, `--context`): `--search` and `--context
 --json` show weak leads, because there somebody asked. It presumes
 hybrid mode — a caller adding `--mode vector` must pass
 `requireAgreement: false` or get an empty block every time.

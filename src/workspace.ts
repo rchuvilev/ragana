@@ -148,7 +148,7 @@ export type Registry = Record<string, string>;
  *
  * The filtering rules live NEXT TO THE REGISTRY rather than in run
  * flags: they belong to the knowledge base, not to a particular call,
- * and must apply the same way from the CLI, the TUI and MCP. The file
+ * and must apply the same way from the CLI, the TUI and the hook. The file
  * is edited by hand — that is exactly why it is JSON.
  */
 export interface KnowledgeBase {

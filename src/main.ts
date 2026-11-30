@@ -26,7 +26,7 @@ import type { Embedder } from './types.ts';
 
 /** Actions in priority order: the first flag encountered wins. */
 const ACTIONS = [
-  'index', 'search', 'add', 'open', 'gui', 'status', 'reset', 'mcp',
+  'index', 'search', 'add', 'open', 'gui', 'status', 'reset',
   'projects', 'rm-project',
   // The agent surfaces: the two ways into a prompt, and the installer
   'context', 'hook', 'install',
@@ -47,7 +47,7 @@ export type Action = (typeof ACTIONS)[number];
 // environment is unprepared, and then there is nothing to search with
 // anyway.
 const NEEDS_ASSETS = new Set<Action>([
-  'index', 'search', 'mcp', 'gui', 'context', 'hook',
+  'index', 'search', 'gui', 'context', 'hook',
 ]);
 
 /** Switch flags: they take no value. */
@@ -154,7 +154,6 @@ function helpText(): string {
   ${C.c('ragana --gui')}                 terminal interface
   ${C.c('ragana --status')}              what is in the index
   ${C.c('ragana --reset')}               reset the index (documents untouched)
-  ${C.c('ragana --mcp')}                 MCP server over stdio
 
 ${C.b('Projects')}
   ${C.c('ragana --projects')}            list them, the current one marked
@@ -164,7 +163,7 @@ ${C.b('Projects')}
 ${C.b('In an agent')}
   ${C.c('ragana --context "question"')}  the context block, for a pipe
   ${C.c('ragana --hook')}                Claude Code prompt hook (stdin -> stdout)
-  ${C.c('ragana --install claude')}      write the hooks into .claude/settings.json
+  ${C.c('ragana --install claude')}      the prompt hook and the search skill
 
 ${C.dim('With no flags --gui starts.')}
 ${C.dim('When several action flags are given, only the first one works.')}
@@ -277,13 +276,6 @@ async function main(): Promise<number> {
     case 'context': return cmdContext(ctx, prompt);
     case 'hook': return cmdHook(ctx);
     case 'install': return cmdInstall(ctx, prompt);
-
-    case 'mcp': {
-      // A typed contract instead of parsing text output: this is how
-      // ragana plugs into Claude Code, Codex and any other MCP client.
-      const { runMcp } = await import('./mcp.ts');
-      return runMcp(layout, makeEmbedder);
-    }
 
     case 'gui': {
       const { runTui } = await import('./tui.ts');

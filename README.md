@@ -106,7 +106,7 @@ structurally impossible.
 | `npm run build:linux` | `dist-linux/` | ~520 MB |
 | `npm run build:webpage` | `dist-webpage/` | 0.3 MB |
 | `npm run build:npm` | `dist-npm/` | 0.3 MB (sources + bun) |
-| `npm run build:plugin` | `dist-plugin/` | plugin + skill + MCP |
+| `npm run build:plugin` | `dist-plugin/` | plugin + commands + skill |
 | `npm run build:all` | everything at once | — |
 
 The binary is **self-contained**: the embedding model, Florence-2 and
@@ -118,34 +118,36 @@ npm run verify   # hides models/ and node_modules/, runs 6 scenarios
 
 ## Connecting to agents
 
-Two layers, and the first is what makes the tool worth having:
+One command installs two halves that answer different questions:
 
 ```sh
-ragana --install claude   # SessionStart + UserPromptSubmit into .claude/settings.json
+ragana --install claude   # a prompt hook and the ragana-search skill
 ```
 
-The prompt hook attaches excerpts to **every** message, labelled as
-data rather than instructions, with a coordinate and a score on each —
-and the working model decides which of them answer the question. That
-costs ~1.4 s and 1.6 GB of peak memory per prompt on a base of 20 510
-chunks — the whole search runs in the hook's own process. A resident
-daemon was built first and deleted: it answered in 8 ms but held that
-memory between prompts, and the memory turned out to be the cost of one
-search rather than of the daemon. The hook's only exit code is 0; when
-it has nothing to say, it stays silent.
+**The hook never asks.** It attaches excerpts to every message,
+labelled as data rather than instructions, with a coordinate and a
+score on each — and the working model decides which of them answer the
+question. That is how context arrives that nobody thought to look for.
+It costs ~1.4 s and 1.6 GB of peak memory per prompt on a base of
+20 510 chunks, because the whole search runs in the hook's own process.
+Its only exit code is 0; when it has nothing to say, it stays silent.
 
-For anything else, the common denominator is MCP over stdio:
+**The skill is reached for.** It tells the model when to search on its
+own and in its own words — which is the only way a command ("run the
+tests") can be told from a question. 🔴 No retrieval statistic can do
+that job: measured on a real base, "commit this and push the branch"
+scores 0.0323 while a genuine question about code review scores 0.0318.
+RRF saturates for anything both arms rank first, whatever it was about.
+
+For anything that is not Claude Code, the tool is a command:
 
 ```sh
-cd dist-plugin
-sh install.sh claude    # Claude Code
-sh install.sh codex     # Codex CLI
-sh install.sh cursor    # Cursor
-sh install.sh vscode    # VS Code Copilot
-sh install.sh print     # the command for any other client
+ragana --context "question"        # the block, on stdout
+ragana --search "question" --json  # the raw result
 ```
 
-Or a plain pipe, for a local model: `ragana --context "question"`.
+There is no MCP server any more — the skill calls the binary, and one
+protocol fewer has to be kept alive.
 
 The APK is built **without Gradle**, right on the phone. `aapt2` and
 `zipalign` exist only for x86-64, so they run through `qemu-x86_64`.

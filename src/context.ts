@@ -69,9 +69,10 @@ const attr = (s: string): string =>
  * ranked it.
  *
  * So the block injected unasked into a prompt carries only what both
- * methods agreed on. An explicit search (--search, MCP, --context
- * --json) is unaffected: there a person or a model asked, and a weak
- * lead is worth seeing.
+ * methods agreed on. An explicit search (--search, or --context
+ * --json, which is how the skill asks for the raw result) is
+ * unaffected: there a person or a model asked, and a weak lead is
+ * worth seeing.
  *
  * ⚠️ IT PRESUMES HYBRID MODE — the only mode the hook and --context
  * run in. In --mode vector or lexical nothing can ever be 'hybrid', so

@@ -44,7 +44,7 @@ await Bun.write(join(dist, 'package.json'), JSON.stringify({
   version: ver,
   description: 'Local RAG over your documents: citations with a page number and a timecode, '
     + 'and a prompt hook that feeds them to Claude Code.',
-  keywords: ['rag', 'search', 'embeddings', 'ocr', 'offline', 'local', 'cli', 'mcp', 'claude'],
+  keywords: ['rag', 'search', 'embeddings', 'ocr', 'offline', 'local', 'cli', 'claude'],
   license: 'MIT',
   author: 'hexstack',
   repository: { type: 'git', url: 'git+https://github.com/hexstack-apps/ragana.git' },

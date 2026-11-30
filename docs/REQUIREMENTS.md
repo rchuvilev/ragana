@@ -233,8 +233,8 @@ Two layers:
 
 1. **Automatic.** A `UserPromptSubmit` hook attaches excerpts to every
    prompt, searching in its own process.
-2. **On demand.** The same index over MCP (`search_documents`,
-   `index_status`), so the model can ask again in its own words.
+2. **On demand.** The `ragana-search` skill, which runs this program as
+   a command, so the model can search again in its own words.
 
 ### Why every call is cold
 
@@ -262,10 +262,8 @@ the ONNX WASM heap and ~160 MB is the tokenizer — both inside
 Transformers.js.
 
 What survives is `src/session.ts`: one search path for `--search`,
-`--context`, `--hook` and MCP, with reuse INSIDE a process. An MCP
-server is long-lived by nature, so it builds the index once — two
-searches in one session cost the same 1.29 s as one, measured — and
-rebuilds only when the indexer stamps a new generation.
+`--context` and `--hook`. Every consumer is a one-shot process, so a
+session builds its index once and exits with it.
 
 ### The block
 
@@ -315,9 +313,8 @@ both arms agreed on**. After the rule, the same prompts:
 | "запусти тесты" | — |
 | "airspeed velocity of an unladen swallow" | — |
 
-An explicit search is never filtered: `--search`, MCP and `--context
---json` show the weak leads, because there a person or a model asked
-for them.
+An explicit search is never filtered: `--search` and `--context --json`
+show the weak leads, because there a person or a model asked for them.
 
 ### The hook's contract
 

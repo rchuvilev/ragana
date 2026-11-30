@@ -581,21 +581,31 @@ export async function cmdInstall(
   if (target !== 'claude') {
     console.error(C.r('supported: ragana --install claude'));
     console.error(C.dim(
-      '  Codex and local models: ragana --mcp, or ragana --context "…" in a pipe',
+      '  anything else: ragana --context "…" in a pipe — the block on stdout',
     ));
     return EXIT.badUsage;
   }
   const { installClaude, selfCommand } = await import('./install.ts');
-  const { file, added } = await installClaude({
+  const { settingsFile, skillFile, added } = await installClaude({
     dir: process.cwd(),
     project: layout.project,
     command: selfCommand(),
     home: layout.base,
   });
-  console.log(added.length > 0
-    ? C.g(`installed: ${added.join(', ')}`) + C.dim(` -> ${file}`)
-    : C.y('already installed') + C.dim(` -> ${file}`));
-  console.log(C.dim(`  project: ${layout.project} · restart Claude Code to load the hooks`));
+  if (added.length === 0) {
+    console.log(C.y('already installed') + C.dim(` -> ${settingsFile}`));
+  } else {
+    console.log(C.g(`installed: ${added.join(', ')}`));
+    console.log(C.dim(`  ${settingsFile}`));
+    console.log(C.dim(`  ${skillFile}`));
+  }
+  // The two halves do different jobs, and a person should know which is
+  // which: the hook never asks, the skill is reached for.
+  console.log(C.dim(
+    `  project: ${layout.project} · the hook attaches excerpts to every prompt,`,
+  ));
+  console.log(C.dim('  the skill lets the model search on its own'));
+  console.log(C.dim('  restart Claude Code to load them'));
   return EXIT.ok;
 }
 
