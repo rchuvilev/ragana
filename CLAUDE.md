@@ -219,10 +219,13 @@ numbers, measured on 20 510 chunks / 977 files:
 
 | operation | time | peak memory |
 |---|---|---|
-| loading the E5 model + ONNX WASM | 560 ms | **1.6 GB** |
-| + reading the index with vectors (30 MB) | 1370 ms | **2.4 GB** |
+| loading the E5 model + ONNX WASM | 560 ms | 1.44 GB |
+| + reading the index and building it | 1380 ms | **1.57 GB** |
 | embedding the query | 41 ms | |
 | brute-force cosine over the whole corpus | 8 ms | |
+
+That peak used to be **2.43 GB**; see "Where the memory goes" below for
+what moved it.
 
 **Every call is cold: there is no daemon.** One was built and measured
 first — a per-project unix socket, the model and the vectors held in
@@ -239,6 +242,39 @@ daemon that was worth having — **reuse inside a process**. An MCP
 server is long-lived by nature, so it builds the index once and
 rebuilds only on a new generation; two `tools/call` searches cost the
 same 1.29 s as one, measured.
+
+### Where the memory goes
+
+A search costs far more memory than the data it touches, and the
+breakdown decides what is worth optimising. Measured by sampling RSS at
+every component boundary after a forced collection:
+
+| | live | note |
+|---|---|---|
+| ONNX WASM heap | 330 MB | where the quantized weights live |
+| the tokenizer | ~160 MB | a 16.3 MB tokenizer.json parsed into JS |
+| chunks (text + vectors) | 64 MB | the actual payload: 34 + 30 |
+| BM25 postings | 119 MB | 1.17 M postings over 46 k terms |
+
+Three things cut the peak from 2.43 GB to 1.57 GB, each confirmed by
+measurement and each leaving the citations and scores identical:
+
+- **A collection every 2000 chunks while the index is built**
+  (`GC_EVERY` in `src/search.ts`). Tokenising twenty thousand chunks
+  produces millions of short-lived strings, and by then the model holds
+  ~1 GB live, which raises JSC's collection threshold so the garbage
+  simply accumulates: 2173 MB peak without it against 1710 MB with, for
+  seven per cent more build time.
+- **Streaming the weights** instead of `new Response(await
+  file.arrayBuffer())` in `serveModelFiles`: 77 MB, free.
+- **Parallel arrays instead of a Map per term** in `core/lexical.mjs`:
+  the postings were 186 bytes each as Map entries; 218 MB → 119 MB.
+
+What is NOT worth touching, also measured: ORT's session options
+(`enableCpuMemArena`, `enableMemPattern`, `graphOptimizationLevel`) move
+the peak by under 7 % and `graphOptimizationLevel: 'disabled'` trades
+it for slower inference. Releasing the model before building the index
+frees nothing — WASM memory never returns to the OS.
 
 🔴 **Freshness keys on an index generation, not on file times.** The
 mtime of `ragana-db.sqlite` never moves (WAL), and watching the `-wal`

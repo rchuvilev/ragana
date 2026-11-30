@@ -244,14 +244,22 @@ every prompt is cheap with the model and the vectors already in memory
 
 | | time | peak memory |
 |---|---|---|
-| model + ONNX WASM runtime | 0.56 s | 1.6 GB |
-| + the index of 20 510 chunks | 1.37 s | 2.4 GB |
+| model + ONNX WASM runtime | 0.56 s | 1.44 GB |
+| + the index of 20 510 chunks | 1.38 s | 1.57 GB |
 
-**The 2.4 GB is the cost of one search, not of the daemon.** A cold
+**That memory is the cost of one search, not of the daemon.** A cold
 call peaks at the same figure and gives it back; a daemon holds it
-between prompts. Holding 2.4 GB resident all day to save 1.4 s per
-prompt was the worse trade, so ~400 lines of socket, idle timer and
+between prompts. Holding it resident all day to save 1.4 s per prompt
+was the worse trade, so ~400 lines of socket, idle timer and
 per-project process were deleted.
+
+The peak was 2.43 GB when the daemon was removed and is 1.57 GB now:
+a collection every 2000 chunks while the index is built (the model's
+live GB raises JSC's threshold, so tokenisation garbage accumulates),
+streamed weights instead of a buffered copy, and BM25 postings in
+parallel arrays instead of a Map per term. Of what is left, 330 MB is
+the ONNX WASM heap and ~160 MB is the tokenizer — both inside
+Transformers.js.
 
 What survives is `src/session.ts`: one search path for `--search`,
 `--context`, `--hook` and MCP, with reuse INSIDE a process. An MCP
