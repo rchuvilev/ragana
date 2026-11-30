@@ -194,6 +194,12 @@ On every `--search` a
 
 The results are ranked and sorted. Needed for history and analysis.
 
+The directory keeps the **500 most recent** files and deletes the rest
+on each write. The bound exists because the prompt hook searches on
+nearly every message: a day of work left 111 files and 3.5 MB on a real
+machine, which is about a gigabyte a year of logs nobody will read.
+Names sort chronologically, so the oldest are the first to go.
+
 ## The TUI (`--gui`)
 
 Buttons that launch **the binary itself as a child process** with the

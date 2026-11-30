@@ -536,3 +536,36 @@ test('🔴 models and the runtime are shown alongside the programs', async () =>
 
   await rm(empty, { recursive: true, force: true });
 });
+
+test('🔴 the search history is capped', async () => {
+  // The prompt hook searches on nearly every message, so an unbounded
+  // directory is not a theoretical leak: a day of work left 111 files
+  // and 3.5 MB on a real machine.
+  const base = tmp();
+  const { layout } = await ensureWorkspace(base);
+  // 505 writes, a millisecond apart so the names stay ordered
+  for (let i = 0; i < 505; i++) {
+    await writeSearchLog(layout.searchesDir, `query ${i}`,
+      [{ path: 'a.txt', text: `result ${i}` }],
+      new Date(2026, 0, 1, 0, 0, 0, 0 + i));
+  }
+  const { readdir } = await import('node:fs/promises');
+  const left = (await readdir(layout.searchesDir)).sort();
+  expect(left.length).toBe(500);
+  // The OLDEST go: a log is read while it is fresh
+  const newest = await Bun.file(join(layout.searchesDir, left[left.length - 1]!)).json();
+  expect(Object.keys(newest)[0]).toBe('query 504');
+  await rm(base, { recursive: true, force: true });
+});
+
+test('the history cap leaves other files alone', async () => {
+  const base = tmp();
+  const { layout } = await ensureWorkspace(base);
+  await writeFile(join(layout.searchesDir, 'notes.md'), 'mine', 'utf8');
+  for (let i = 0; i < 505; i++) {
+    await writeSearchLog(layout.searchesDir, `q${i}`,
+      [{ path: 'a.txt', text: 'x' }], new Date(2026, 0, 1, 0, 0, 0, i));
+  }
+  expect(await Bun.file(join(layout.searchesDir, 'notes.md')).text()).toBe('mine');
+  await rm(base, { recursive: true, force: true });
+});

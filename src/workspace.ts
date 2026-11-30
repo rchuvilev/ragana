@@ -559,6 +559,43 @@ export function searchFileName(now = new Date()): string {
 }
 
 /**
+ * How many search files to keep.
+ *
+ * 🔴 THE DIRECTORY USED TO GROW WITHOUT A BOUND, and the prompt hook
+ * turned that from theory into arithmetic: it searches on nearly every
+ * message, so a day of work left 111 files and 3.5 MB — about a
+ * gigabyte a year of logs nobody will read. Five hundred is a few days
+ * of heavy use, which is the horizon over which a log is still worth
+ * opening.
+ */
+const KEEP_SEARCHES = 500;
+
+/** `yyyy-mm-dd---hh-mm-ss---ms.json` — what this program writes. */
+const SEARCH_FILE = /^\d{4}-\d{2}-\d{2}---\d{2}-\d{2}-\d{2}---\d{3}\.json$/;
+
+/**
+ * Deletes the oldest search files above the cap.
+ *
+ * The names sort lexicographically, which for this format is
+ * chronologically — no stat() per file is needed. Only files matching
+ * the program's own pattern are touched: whatever else a person put in
+ * that directory is theirs.
+ */
+async function pruneSearches(searchesDir: string): Promise<void> {
+  let names: string[];
+  try {
+    names = (await readdir(searchesDir)).filter((n) => SEARCH_FILE.test(n));
+  } catch {
+    return;
+  }
+  if (names.length <= KEEP_SEARCHES) return;
+  const { unlink } = await import('node:fs/promises');
+  for (const name of names.sort().slice(0, names.length - KEEP_SEARCHES)) {
+    await unlink(join(searchesDir, name)).catch(() => { /* already gone */ });
+  }
+}
+
+/**
  * Writing the search history.
  * Structure from the requirements: { "<prompt>": { "<path>": "<result>" } }
  */
@@ -576,5 +613,8 @@ export async function writeSearchLog(
   }
   const file = join(searchesDir, searchFileName(now));
   await writeFile(file, JSON.stringify({ [prompt]: byPath }, null, 2), 'utf8');
+  // After the write, not before: losing the oldest file must never cost
+  // the newest one, and a failure to prune is not a failure to search.
+  await pruneSearches(searchesDir).catch(() => { /* best effort */ });
   return file;
 }
