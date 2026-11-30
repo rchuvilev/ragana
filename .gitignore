@@ -19,3 +19,14 @@ dist-webpage/
 dist-npm/
 dist-plugin/
 /ragana/
+
+# Written by `ragana --install claude` into whatever directory it is run
+# in — both files carry absolute paths to one machine, so a clone would
+# get a hook pointing at a directory that does not exist there.
+/.claude/settings.json
+/.claude/skills/ragana-search/
+
+# IDE project files: only .idea/.gitignore was ever tracked here
+/.idea/misc.xml
+/.idea/modules.xml
+/.idea/vcs.xml
