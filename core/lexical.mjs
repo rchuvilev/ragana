@@ -109,7 +109,20 @@ export class BM25 {
     this.ids = [];
     /** @type {number[]} */
     this.lengths = [];
-    /** @type {Map<string, Map<number, number>>} term -> (doc -> frequency) */
+    /**
+     * term -> parallel arrays of document indices and frequencies.
+     *
+     * 🔴 THIS WAS `Map<string, Map<number, number>>` AND COST 218 MB on
+     * a real base: 1 169 784 postings across 46 277 terms, i.e. 186
+     * bytes per posting, because every one of them is a Map entry with
+     * a boxed key and value. Parallel arrays hold the same data in
+     * about a tenth of that, and the access pattern never needed a map:
+     * `add` only ever appends (a document is added once, and its terms
+     * are deduplicated before they get here), while `search` wants the
+     * document count and a linear walk.
+     *
+     * @type {Map<string, { docs: number[], freqs: number[] }>}
+     */
     this.postings = new Map();
     this.totalLength = 0;
   }
@@ -141,10 +154,15 @@ export class BM25 {
     for (const [term, f] of freq) {
       let p = this.postings.get(term);
       if (!p) {
-        p = new Map();
+        p = { docs: [], freqs: [] };
         this.postings.set(term, p);
       }
-      p.set(docIndex, f);
+      // An append, not an overwrite: docIndex grows with every document
+      // and `freq` has already collapsed repeated terms, so the same
+      // (term, document) pair cannot arrive twice. The test "df counts
+      // DOCUMENTS, not occurrences" is what guards that.
+      p.docs.push(docIndex);
+      p.freqs.push(f);
     }
     return docIndex;
   }
@@ -192,10 +210,12 @@ export class BM25 {
     for (const term of terms) {
       const p = this.postings.get(term);
       if (!p) continue;
-      const df = p.size;
+      const df = p.docs.length;
       // idf with +1 inside the logarithm — it never goes negative on frequent terms
       const idf = Math.log(1 + (this.size - df + 0.5) / (df + 0.5));
-      for (const [doc, f] of p) {
+      for (let j = 0; j < df; j++) {
+        const doc = p.docs[j] ?? 0;
+        const f = p.freqs[j] ?? 0;
         const len = this.lengths[doc] ?? 0;
         const norm = this.k1 * (1 - this.b + (this.b * len) / (avg || 1));
         const add = idf * ((f * (this.k1 + 1)) / (f + norm));

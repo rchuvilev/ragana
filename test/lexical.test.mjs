@@ -121,6 +121,27 @@ test('a rare term weighs more than a frequent one (idf works)', () => {
   assert.equal(bm.search('кракозябра', 1)[0]?.id, 'rare');
 });
 
+test('🔴 df counts DOCUMENTS, not occurrences', () => {
+  // The invariant the postings structure rests on: a term repeated
+  // inside one document must not look as common as a term spread over
+  // many. It is pinned here because the postings were flattened from
+  // Map<term, Map<doc, freq>> into parallel arrays to save 180 MB on a
+  // real base — and an append where the Map had an overwrite would
+  // inflate df silently, lowering idf and quietly reordering results.
+  const concentrated = new BM25();
+  concentrated.add('d0', 'кракозябра кракозябра кракозябра кракозябра кракозябра');
+  for (let i = 1; i < 10; i++) concentrated.add(`d${i}`, 'договор страхования общий текст');
+
+  const spread = new BM25();
+  for (let i = 0; i < 5; i++) spread.add(`d${i}`, 'кракозябра договор');
+  for (let i = 5; i < 10; i++) spread.add(`d${i}`, 'договор страхования общий текст');
+
+  const rare = concentrated.search('кракозябра', 1)[0]?.score ?? 0;
+  const common = spread.search('кракозябра', 1)[0]?.score ?? 0;
+  assert.ok(rare > common,
+    `a term in 1 of 10 documents must weigh more than one in 5 of 10: ${rare} vs ${common}`);
+});
+
 test('idf does not go negative on a term that occurs everywhere', () => {
   const bm = new BM25();
   for (let i = 0; i < 10; i++) bm.add(`d${i}`, 'одинаковый текст везде');
