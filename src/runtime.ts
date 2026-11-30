@@ -138,7 +138,14 @@ export function serveModelFiles(
       if (embedded) {
         const file = Bun.file(embedded);
         if (await file.exists()) {
-          return new Response(await file.arrayBuffer(), { status: 200 });
+          // 🔴 THE FILE IS STREAMED, NOT READ INTO AN ARRAY BUFFER. The
+          // embedder's weights are 113 MB and Florence's are 265 MB, so
+          // `new Response(await file.arrayBuffer())` put a copy of that
+          // on the JS heap next to the one the library then makes and
+          // the one ORT copies into WASM. Measured on the embedder:
+          // peak RSS 1520 MB buffered against 1443 MB streamed, with a
+          // byte-identical output vector.
+          return new Response(file, { status: 200 });
         }
       }
       // An explicit 404 instead of silence: the library will report

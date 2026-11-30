@@ -17,6 +17,12 @@ import type { Chunk, Citation, Embedder } from './types.ts';
 
 export type SearchMode = 'hybrid' | 'vector' | 'lexical';
 
+/**
+ * How often to let the collector run while the index is being built.
+ * A multiple of the progress step, so one check serves both.
+ */
+const GC_EVERY = 2000;
+
 export interface SearchOptions {
   k?: number;
   pool?: number;
@@ -103,7 +109,21 @@ export class Searcher {
       this.byId.set(chunk.id, chunk as Chunk);
       this.bm25.add(chunk.id, chunk.text);
       if (vec && vec.length === embedder.dim) this.vectors.add(chunk.id, vec);
-      if (++i % step === 0) onProgress?.(i, rows.length);
+      if (++i % step === 0) {
+        onProgress?.(i, rows.length);
+        // 🔴 A COLLECTION EVERY FEW THOUSAND CHUNKS, measured, not
+        // superstition. Tokenising twenty thousand chunks produces
+        // millions of short-lived strings, and by this point the model
+        // already holds ~1 GB live — which raises JSC's collection
+        // threshold, so the garbage simply accumulates. Peak RSS for
+        // one search, same work either way:
+        //   no collection       2173 MB   index built in 820 ms
+        //   every 2000 chunks   1710 MB   index built in 876 ms
+        // Half a gigabyte for seven per cent of the build. The
+        // non-blocking form is deliberate: Bun.gc(true) costs several
+        // times more time for no further gain here.
+        if (i % GC_EVERY === 0) Bun.gc(false);
+      }
     }
     onProgress?.(rows.length, rows.length);
   }
