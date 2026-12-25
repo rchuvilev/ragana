@@ -58,6 +58,17 @@ export interface IndexReport {
   skipped: number;
   /** The run was stopped by request; what was done is recorded. */
   interrupted: boolean;
+  /**
+   * Files actually written to the index — never the plan.
+   *
+   * 🔴 `added`/`changed` are DIFF SIZES: what the scan decided needed
+   * work. After an interruption they still report the whole plan, so a
+   * run stopped before its first file returns `added: 5, processed: 0`.
+   * `summary` was already fixed to say so in words; every numeric reader
+   * was still being told the plan had happened. The budgeted hook is
+   * such a reader, and it stops runs ON PURPOSE.
+   */
+  processed: number;
   warnings: string[];
   summary: string;
   tookMs: number;
@@ -454,6 +465,7 @@ export async function runIndex(
       chunksAdded, chunksRemoved, warnings,
       skipped: skipped.length,
       interrupted,
+      processed,
       // 🔴 After a stop describeDiff would report the PLANNED work
       // ("new 201") while 22 files were done — a number that reads as a
       // lie. What was actually recorded is reported instead.
