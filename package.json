@@ -1,0 +1,71 @@
+{
+  "name": "ragana",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rchuvilev/ragana.git"
+  },
+  "homepage": "https://github.com/rchuvilev/ragana#readme",
+  "bugs": {
+    "url": "https://github.com/rchuvilev/ragana/issues"
+  },
+  "version": "1.1.1",
+  "author": "rchuvilev",
+  "keywords": [
+    "ai",
+    "agentic engineering",
+    "multimodal",
+    "rag",
+    "local rag",
+    "ragana rag",
+    "ragana local rag",
+    "ragana local rag for documents",
+    "ragana local rag for pdfs",
+    "ragana local rag for scans",
+    "ragana local rag for audio",
+    "ragana local rag for video"
+  ],
+  "description": "Local RAG over a folder of documents (text/PDF/scans/audio/video) -> an index -> answers with verbatim citations. Runs offline, attaches excerpts to an agent's prompts, and ships as sources with no build step.",
+  "scripts": {
+    "bench": "node test/bench.mjs && node test/hashbench.mjs",
+    "check": "npm run typecheck && npm test && npm run test:e2e",
+    "dev": "bun run src/cli/main.ts",
+    "dev:index": "bun run src/cli/main.ts --index",
+    "dev:search": "bun run src/cli/main.ts --search",
+    "dev:status": "bun run src/cli/main.ts --status",
+    "release": "npm run check && npm version patch --no-git-tag-version && mkdir -p dist && npm pack --pack-destination dist",
+    "setup": "npm install && bun run src/cli/main.ts --setup",
+    "test": "bun test test/*.test.ts src/tui && node --test test/*.test.mjs",
+    "test:e2e": "sh test/e2e.sh",
+    "typecheck": "tsc --noEmit",
+    "vendor": "sh tools/vendor.sh"
+  },
+  "devDependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@types/bun": "^1.4.5",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.3",
+    "ink-testing-library": "^4.0.0",
+    "onnxruntime-common": "1.31.0-dev.20260911-2a43ec07e",
+    "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
+    "typescript": "^7.0.2"
+  },
+  "type": "module",
+  "dependencies": {
+    "bun": "^1.4.5",
+    "ink": "^8.0.0",
+    "react": "^19.3.1"
+  },
+  "bin": {
+    "ragana": "./src/cli/launcher.js"
+  },
+  "files": [
+    "src/app/",
+    "src/cli/",
+    "src/core/",
+    "src/agentic/",
+    "src/tui/",
+    "tools/",
+    "README.md"
+  ]
+}

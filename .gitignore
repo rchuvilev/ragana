@@ -1,0 +1,14 @@
+node_modules/
+/.claude/
+/temp/
+/dist/
+/.idea/
+/*.iml
+.DS_Store
+.env
+# 🔴 The migration that briefly made the repository its own projects
+# directory created a workspace in every top-level folder it found, and
+# three of the empty databases got committed — one of them shipped in
+# the 1.0.2 tarball. Nothing in a checkout should hold one: the store
+# lives in ~/.ragana. test/pack.test.ts guards the tarball as well.
+ragana-db.sqlite*
