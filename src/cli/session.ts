@@ -95,6 +95,20 @@ export class SearchSession {
     return this.store.chunkCount();
   }
 
+  /**
+   * The session's embedder, loaded if it is not loaded yet.
+   *
+   * 🔴 Exists so that indexing inside the hook REUSES the model the
+   * search is about to need. Loading it costs ~4.5 s and dominates
+   * everything else: a scan of 71 unchanged files is 0.3 s on top of an
+   * already-loaded model, and 5.4 s if it loads its own. Two loads in
+   * one hook would double the cost of every prompt.
+   */
+  async embedderFor(): Promise<Embedder> {
+    this.embedder ??= await this.makeEmbedder(this.layout.dbFile);
+    return this.embedder;
+  }
+
   private async build(opts: SessionSearchOptions): Promise<void> {
     this.store ??= new RagStore(this.layout.dbFile, 384);
     if (this.searcher) return;

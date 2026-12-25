@@ -69,3 +69,26 @@ export async function sample(name: keyof typeof SAMPLES): Promise<string> {
   await Bun.write(path, res);
   return path;
 }
+
+/**
+ * A deterministic embedder that counts the batches it was asked for.
+ *
+ * The count is the point: "nothing changed" has to be provable as
+ * "nothing was embedded", and a report saying `added: 0` does not prove
+ * that on its own — an indexer that re-embedded everything and then
+ * noticed would report the same thing.
+ */
+export function stubEmbedder(dim = 8): { dim: number; calls: number; embed(t: string[]): Promise<Float32Array[]> } {
+  return {
+    dim,
+    calls: 0,
+    async embed(texts: string[]): Promise<Float32Array[]> {
+      this.calls += 1;
+      return texts.map((t) => {
+        const v = new Float32Array(dim);
+        for (let i = 0; i < t.length; i += 1) v[i % dim] = (v[i % dim] ?? 0) + t.charCodeAt(i) / 1000;
+        return v;
+      });
+    },
+  };
+}

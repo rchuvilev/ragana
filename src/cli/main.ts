@@ -78,12 +78,15 @@ const UNASKED = new Set<Action>(['hook', 'context']);
 const BOOLEAN = new Set([
   'json', 'quiet', 'no-expand', 'help', 'version', 'media', 'no-media', 'force',
   'local',
+  // The hook indexes before it searches; this turns that off. See
+  // src/cli/autoindex.ts for why it is on by default and budgeted.
+  'no-auto-index',
 ]);
 
 /** Flags that take a value. */
 const VALUED = new Set([
   'k', 'mode', 'asr', 'lang', 'home', 'min-score',
-  'project', 'max-chars',
+  'project', 'max-chars', 'index-budget',
 ]);
 
 /**

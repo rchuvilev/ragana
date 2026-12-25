@@ -60,6 +60,18 @@ describe('parseArgs: the agent surfaces', () => {
     expect(a.prompt).toBe('claude');
   });
 
+  test('🔴 the auto-index switches are known flags', () => {
+    // They were added to the hook and NOT to the parser. The hook then
+    // exited with badUsage on `--no-auto-index`: 0 bytes in 0.13 s,
+    // which is indistinguishable from "nothing relevant found" because
+    // silence is the hook's only failure mode. A flag the code reads
+    // but the parser rejects is a flag that does not exist.
+    expect(parseArgs(['--hook', '--no-auto-index']).unknown).toEqual([]);
+    expect(parseArgs(['--hook', '--no-auto-index']).flags['no-auto-index']).toBe(true);
+    expect(parseArgs(['--hook', '--index-budget', '2000']).unknown).toEqual([]);
+    expect(parseArgs(['--hook', '--index-budget', '2000']).flags['index-budget']).toBe('2000');
+  });
+
   test('an unknown flag is reported rather than guessed', () => {
     expect(parseArgs(['--serch', 'x']).unknown).toEqual(['--serch']);
   });

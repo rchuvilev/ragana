@@ -17,6 +17,9 @@ import {
 } from './workspace.ts';
 import { SearchSession } from './session.ts';
 import {
+  autoIndex, autoIndexEnabled, autoIndexBudgetMs, hookIndexOptions,
+} from './autoindex.ts';
+import {
   DEFAULT_PROJECT, listProjects, renameProject, saveProjects, validateProjectName,
   loadIndexSettings, saveIndexSettings, forgetIndexSettings, DEFAULT_INDEX_SETTINGS,
   ASR_MODELS, storeDir, type AsrModel, type IndexSettings,
@@ -748,8 +751,30 @@ export async function cmdHook(
     const { renderContext } = await import('./context.ts');
     const k = kOf(flags);
     session = new SearchSession(layout, makeEmbedder);
+
+    // Fresh documents become searchable on the prompt that follows
+    // them, instead of waiting for somebody to remember `--index`.
+    //
+    // 🔴 UNDER A BUDGET, AND THE BUDGET IS THE WHOLE POINT. Measured on
+    // a 71-document corpus: scanning unchanged files costs 0.3 s on top
+    // of the model the search loads anyway, but embedding ONE new 18 KB
+    // document costs 57 s — and `--install` writes `timeout: 15`. An
+    // unconditional index would be killed mid-prompt the first time
+    // somebody dropped a folder in, and a killed hook attaches nothing
+    // and says nothing. What does not fit is left for `--index`.
+    //
+    // The embedder is taken from the session so the model is loaded
+    // ONCE and serves both the indexing and the search.
+    if (autoIndexEnabled(flags)) {
+      await autoIndex(layout, await session.embedderFor(), {
+        budgetMs: autoIndexBudgetMs(flags),
+        index: hookIndexOptions(),
+      });
+    }
+
     // An empty index costs nothing to check and saves the 1.4 s the
-    // model would otherwise take to load for no answer.
+    // model would otherwise take to load for no answer. Checked AFTER
+    // indexing: on a first run the index is empty until it is not.
     if (session.chunkCount() === 0) return EXIT.ok;
 
     // No log: see SessionSearchOptions.log. The hook searches on every
