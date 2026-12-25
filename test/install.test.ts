@@ -96,6 +96,37 @@ describe('the hook in somebody else\'s settings.json', () => {
     expect(added.join(' ')).toContain('1 outdated hook removed');
   });
 
+  test('🔴 two IDENTICAL copies of our hook collapse to one', async () => {
+    // Measured in a real settings.json on 2026-12-26: three entries, one
+    // stale and two character-for-character identical. `--install claude`
+    // reported "1 outdated hook removed" and left the pair in place, and
+    // every reinstall after that said "already installed" — so the
+    // duplicate was permanent. The exact-match branch returned `true`
+    // unconditionally, which keeps the FIRST copy and every copy after
+    // it; only hooks that differ were ever de-duplicated. Each surviving
+    // copy runs the search again on every prompt: double the latency,
+    // double the context block.
+    const dir = await mkdtemp(join(tmpdir(), 'ragana-install-'));
+    const command = 'ragana --hook --project work';
+    await Bun.write(join(dir, '.claude', 'settings.json'), JSON.stringify({
+      hooks: {
+        UserPromptSubmit: [
+          { hooks: [{ type: 'command', command }] },
+          { hooks: [{ type: 'command', command }] },
+        ],
+      },
+    }));
+
+    const { settingsFile, added } = await installClaude({
+      claudeDir: join(dir, '.claude'), project: 'work', command: 'ragana',
+    });
+    const hooks = await read(settingsFile);
+    const commands = (hooks.UserPromptSubmit ?? []).flatMap((m) => (m.hooks ?? []).map((h) => h.command));
+
+    expect(commands).toEqual([command]);
+    expect(added.join(' ')).toContain('1 outdated hook removed');
+  });
+
   test('reinstalling the same command changes nothing', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ragana-install-'));
     const opts = { claudeDir: join(dir, '.claude'), project: 'work', command: 'ragana' };

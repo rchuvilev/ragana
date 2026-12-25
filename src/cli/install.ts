@@ -292,7 +292,17 @@ export async function installClaude(
     const matcher = list[i];
     if (!matcher) continue;
     const kept = (matcher.hooks ?? []).filter((h) => {
-      if (h.command === hookCommand) { present = true; return true; }
+      // 🔴 The exact-match branch must keep exactly ONE entry. It used
+      // to `return true` unconditionally, so a settings.json holding two
+      // character-for-character identical copies kept both for ever:
+      // each one matched, each one was kept, and the next install
+      // reported "already installed". Only hooks that DIFFERED were
+      // de-duplicated — the easy case was the broken one.
+      if (h.command === hookCommand) {
+        if (present) { stale += 1; return false; }
+        present = true;
+        return true;
+      }
       if (ourHook(h.command)) { stale += 1; return false; }
       return true;
     });
