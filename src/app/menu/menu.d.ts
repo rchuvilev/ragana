@@ -19,7 +19,21 @@ export type Pane =
    * creates the project it names, so "create" and "switch to" are the
    * same call. A second action would be a second way to do one thing.
    */
-  | { kind: 'text'; act: 'useProject' | 'renameProject' | 'addPath'; placeholder: string }
+  | {
+    kind: 'text';
+    act: 'useProject' | 'renameProject' | 'addPath' | 'startMcp';
+    placeholder: string;
+    /**
+     * What the field starts with, when a sensible value exists.
+     *
+     * 🔴 A PRESET IS NOT A PLACEHOLDER. The placeholder is grey text
+     * that vanishes and submits as empty; the port field has a real
+     * default (53901) that a person should be able to accept with one
+     * Enter, or edit. Those are different things and the port needs
+     * the second one.
+     */
+    preset?: string;
+  }
   /**
    * Destructive: two buttons, and the cursor starts on the harmless one.
    *
@@ -45,7 +59,7 @@ export type Pane =
   | {
     kind: 'run';
     act: 'openDocs' | 'index' | 'installSkill' | 'installCommand' | 'installCodexCommand'
-      | 'projectRepo';
+      | 'projectRepo' | 'stopMcp';
   }
   /**
    * The CLI's flag index, as a list the cursor walks.

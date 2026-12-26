@@ -82,8 +82,15 @@ export function ScreenMain() {
   const go = (next: Nav) => {
     const at = navAt.current;
     if (next.type !== at.type || next.sub !== at.sub) {
-      text.current = '';
-      setDraft('');
+      // 🔴 A PRESET FILLS THE FIELD, and it is applied HERE for the
+      // same reason the clear is: the move is the event. An effect
+      // would leave `text.current` empty for one render, and Enter
+      // reads `text.current` — so accepting the default port with a
+      // single Enter would have submitted nothing.
+      const nextPane = paneOf(next);
+      const preset = nextPane.kind === 'text' ? nextPane.preset ?? '' : '';
+      text.current = preset;
+      setDraft(preset);
     }
     navAt.current = next;
     setNav(next);

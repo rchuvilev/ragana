@@ -51,6 +51,14 @@ export interface ActionContext {
 export interface AppActions {
   refresh(): Promise<void>;
   /**
+   * The MCP server. An empty port means the CLI's default (53901).
+   *
+   * 🔴 It returns as soon as the server HAS the port, not when the
+   * server exits — it never exits. See mcp.logic.ts.
+   */
+  startMcp(port: string): Promise<void>;
+  stopMcp(): Promise<void>;
+  /**
    * 🔴 The options are PASSED IN, not read from somewhere. An action
    * has no state; the screen holds the panel's values and hands them
    * over, so what ran is always what was on screen.

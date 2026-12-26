@@ -146,6 +146,29 @@ export const MENU: readonly MenuType[] = [
     ],
   },
   {
+    icon: '🔌',
+    label: 'MCP server',
+    items: [
+      {
+        // 🔴 A PRESET, NOT A PLACEHOLDER: 53901 is the CLI's own
+        // default, so Enter on an untouched field is the common case
+        // and must work without typing anything.
+        label: 'Start MCP',
+        hint: 'serves ragana_search over HTTP for MCP clients · Enter accepts the port shown',
+        pane: {
+          kind: 'text', act: 'startMcp',
+          placeholder: 'a port for the server',
+          preset: '53901',
+        },
+      },
+      {
+        label: 'Stop MCP',
+        hint: 'stops the server started from this workspace and frees its port',
+        pane: { kind: 'run', act: 'stopMcp' },
+      },
+    ],
+  },
+  {
     icon: '⚙️',
     label: 'Settings',
     items: [

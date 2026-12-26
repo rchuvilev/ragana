@@ -530,7 +530,12 @@ test('🔴 Settings opens the panel, and runs nothing', async () => {
   // command. The panel was reachable only by Ctrl+O, which is a key
   // nobody finds once the help line has no room left for it.
   const { stdin, lastFrame } = show();
-  for (let i = 0; i < 7; i += 1) stdin.write(RIGHT);
+  // 🔴 FOUND BY WHAT IT DOES, not by a count of keypresses. This was
+  // `for (i < 7)` and a new entry inserted before Settings sent the
+  // cursor to that entry instead — the test then failed describing
+  // the wrong screen. `entryWith` is the same lookup the chords use.
+  const steps = MENU.findIndex((m) => m.items.some((i) => i.pane.kind === 'settings'));
+  for (let i = 0; i < steps; i += 1) stdin.write(RIGHT);
   await tick();
   stdin.write(ENTER); await tick();
   const frame = (lastFrame() ?? '').replace(/\x1b\[[0-9;]*m/g, '');

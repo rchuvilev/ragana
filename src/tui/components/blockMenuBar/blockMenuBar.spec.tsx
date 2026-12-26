@@ -19,7 +19,12 @@ const LABELS = MENU.map((m) => `${m.icon} ${m.label}`);
  * glyphs is two cells and two of them (⚙️ 🗃️) carry a variation
  * selector that some terminals draw as one.
  */
-const BAR_CELLS = 153;
+// 🔴 DERIVED, NOT TYPED IN. It was 153 and a new menu entry made it
+// 169, failing a test about the BAR for a reason that was about the
+// MENU. The assertion worth keeping is that the computed width agrees
+// with the labels — a second hand-maintained copy of the menu's size
+// only ever goes stale.
+const BAR_CELLS = LABELS.reduce((n, l) => n + 2 + Bun.stringWidth(l), 0) + LABELS.length - 1;
 const plain = (frame: string | undefined): string =>
   (frame ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 

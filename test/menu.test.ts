@@ -35,12 +35,12 @@ const base = withBase({
   },
 });
 
-test('the menu is the ten commands, in order', () => {
+test('the menu is the eleven commands, in order', () => {
   // The last two are about the PROGRAM rather than a knowledge base,
   // which is why they sit after Settings and not among the actions.
   expect(MENU.map((m) => m.label)).toEqual([
     'Active project', 'Project actions', 'Content', '(Re)Index', 'Search!', 'Results',
-    'Agents', 'Settings', 'CLI flags', 'Project repo',
+    'Agents', 'MCP server', 'Settings', 'CLI flags', 'Project repo',
   ]);
 });
 
@@ -59,7 +59,7 @@ test('🔴 an entry with one item is solo, and has no list of its own', () => {
   // Derived from the table and never declared, so an entry that grows
   // a second item stops being solo by itself.
   const soloAt = MENU.map((_, type) => solo({ col: 0, type, sub: 0, row: 0 }));
-  expect(soloAt).toEqual([true, false, false, true, true, true, false, true, true, true]);
+  expect(soloAt).toEqual([true, false, false, true, true, true, false, false, true, true, true]);
 });
 
 test('🔴 there are two levels, solo or not', () => {

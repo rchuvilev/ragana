@@ -1001,3 +1001,81 @@ export async function cmdReset({ layout }: CommandContext): Promise<number> {
   console.log(C.g('index reset') + C.dim(' (documents untouched)'));
   return EXIT.ok;
 }
+
+/**
+ * The MCP server: start it, or stop the one that is running.
+ *
+ * 🔴 IT RUNS IN THE FOREGROUND and does not daemonise itself. A CLI
+ * that forks leaves a process nobody can see and that no shell will
+ * report; the TUI backgrounds it deliberately (see the mcp action),
+ * and a person running `--mcp` in a terminal gets a server they can
+ * stop with Ctrl+C, which is what a terminal is for.
+ */
+export async function cmdMcp(ctx: CommandContext): Promise<number> {
+  const { layout, flags, makeEmbedder } = ctx;
+  const {
+    DEFAULT_PORT, stopServer, status, writeRecord, clearRecord,
+  } = await import('../mcp-server/control.ts');
+
+  if (flags.stop === true) {
+    const r = await stopServer(layout.base);
+    if (flags.json) { console.log(JSON.stringify(r, null, 2)); return r.stopped ? EXIT.ok : EXIT.error; }
+    if (r.stopped) { console.log(C.g(`MCP server stopped (port ${r.port})`)); return EXIT.ok; }
+    console.error(C.r(r.reason ?? 'could not stop the MCP server'));
+    return EXIT.error;
+  }
+
+  const port = Number(str(flags.port, String(DEFAULT_PORT)));
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    console.error(C.r(`not a port: ${String(flags.port)}`));
+    return EXIT.badUsage;
+  }
+
+  // 🔴 REFUSE RATHER THAN FIGHT FOR THE PORT. Two servers on one
+  // workspace would leave two records and one of them wrong, and the
+  // second bind fails anyway — this says why instead of printing a
+  // stack trace about EADDRINUSE.
+  const existing = await status(layout.base);
+  if (existing.running) {
+    console.error(C.r(`already running on port ${existing.port} (pid ${existing.pid})`));
+    console.error(C.dim('  stop it:  ragana --mcp --stop'));
+    return EXIT.error;
+  }
+
+  const { startMcpServer, setServerVersion } = await import('../mcp-server/mcp.ts');
+  const pkg = await import('../../package.json', { with: { type: 'json' } });
+  setServerVersion((pkg.default as { version: string }).version);
+
+  let handle;
+  try {
+    handle = await startMcpServer({ layout, port, makeEmbedder, k: kOf(flags) });
+  } catch (e) {
+    console.error(C.r(`cannot listen on ${port}: ${(e as Error).message}`));
+    return EXIT.error;
+  }
+
+  await writeRecord(layout.base, {
+    pid: process.pid, port: handle.port, project: layout.project,
+    startedAt: new Date().toISOString(),
+  });
+
+  const bye = async (): Promise<void> => {
+    await clearRecord(layout.base);
+    handle.stop();
+    process.exit(EXIT.ok);
+  };
+  process.on('SIGTERM', () => { void bye(); });
+  process.on('SIGINT', () => { void bye(); });
+
+  if (flags.json) {
+    console.log(JSON.stringify({ url: handle.url, port: handle.port, project: layout.project }));
+  } else {
+    console.log(C.g(`MCP server on ${handle.url}`));
+    console.log(C.dim(`  project ${layout.project} · tool ragana_search · Ctrl+C to stop`));
+  }
+
+  // Hold the process open: Bun.serve keeps the loop alive on its own,
+  // but an explicit never-resolving promise says so to the reader.
+  await new Promise<void>(() => { /* until a signal */ });
+  return EXIT.ok;
+}

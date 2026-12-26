@@ -161,3 +161,35 @@ test('and says the system\'s own words when it will not open', async () => {
   const last = h.state.printed.at(-1);
   expect(last?.kind === 'log' && last.text).toBe('no open command found');
 });
+
+// ---------- the MCP server ----------
+
+test('🔴 Start MCP passes the port it was given, and never blocks on the server', async () => {
+  // The defect this guards: the server does not exit, so asking for it
+  // through the ordinary `run` — which awaits the child — would hang
+  // the interface for ever on a keystroke. It is started detached and
+  // the action returns as soon as the port answers.
+  const h = harness(() => ({ code: 0, stdout: '{"port":53901,"url":"http://127.0.0.1:53901/mcp"}', stderr: '' }));
+  await h.actions.startMcp('53901');
+  expect(h.calls.some((c) => c.includes('--mcp') && c.includes('53901'))).toBe(true);
+});
+
+test('Start MCP without a port lets the CLI choose the default', async () => {
+  const h = harness(() => ({ code: 0, stdout: '{"port":53901}', stderr: '' }));
+  await h.actions.startMcp('');
+  const call = h.calls.find((c) => c.includes('--mcp'));
+  expect(call).toBeTruthy();
+  expect(call!.includes('--port')).toBe(false);
+});
+
+test('Stop MCP asks the CLI to stop, not the shell to kill', async () => {
+  const h = harness(() => ({ code: 0, stdout: 'MCP server stopped (port 53901)', stderr: '' }));
+  await h.actions.stopMcp();
+  expect(h.calls.some((c) => c.includes('--mcp') && c.includes('--stop'))).toBe(true);
+});
+
+test('🔴 a port that is not a number never reaches the CLI', async () => {
+  const h = harness(() => ({ code: 0, stdout: '', stderr: '' }));
+  await h.actions.startMcp('not-a-port');
+  expect(h.calls.length).toBe(0);
+});

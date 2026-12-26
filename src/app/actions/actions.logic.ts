@@ -21,6 +21,7 @@ import { makeIndex } from './indexing/indexing.logic';
 import { makeProject } from './project/project.logic';
 import { makeContent } from './content/content.logic';
 import { makeAgents } from './agents/agents.logic';
+import { makeMcp } from './mcp/mcp.logic';
 import { makeSearches } from './searches/searches.logic';
 import { makeSetup } from './setup/setup.logic';
 import { makeAbout } from './about/about.logic';
@@ -113,6 +114,7 @@ export function createActions({ dispatch, isBusy, run }: Deps): AppActions {
     ...makeProject(ctx, refresh),
     ...makeContent(ctx, refresh),
     ...makeAgents(ctx),
+    ...makeMcp(ctx),
     ...makeSearches(ctx),
   };
 }

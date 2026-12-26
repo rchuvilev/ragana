@@ -487,6 +487,92 @@ grep -q 'UserPromptSubmit' "$LOCAL/.claude/settings.json" 2>/dev/null \
 $RUN --status --json 2>/dev/null | grep -q '"install"' \
   && ok "--status names both install targets" || bad "--status does not name them"
 
+# ---------- 13b. the MCP server ----------
+# A SERVER, which nothing else in this file is: it holds a port, it
+# outlives the command that started it, and it has to be stopped by a
+# DIFFERENT process than the one that started it. The unit tests call
+# startMcpServer in-process; only here do `--mcp` and `--mcp --stop`
+# meet across two shells, which is how a person uses them.
+step "13b. the MCP server"
+
+# A port unlikely to collide on a developer machine, and not the
+# default: the default is what a user gets, and taking it here would
+# make this section fail for anybody who happens to be running one.
+MCP_PORT=53917
+MCP_URL="http://127.0.0.1:$MCP_PORT/mcp"
+
+# 🔴 90s, NOT 10. The FIRST tools/call loads the embedding model —
+# measured at 5-10 s on a warm cache and far more on a cold one — and a
+# 10 s timeout made curl return an empty string. Empty read exactly like
+# "the search found nothing", so the first run of this section reported
+# a retrieval failure when the server was fine and the TEST was impatient.
+rpc() {
+  curl -s -m 90 -X POST "$MCP_URL" -H 'Content-Type: application/json' -d "$1" 2>/dev/null
+}
+
+# Nothing is running yet: stopping must SAY so, not fail silently.
+$RUN --mcp --stop > /dev/null 2>&1 \
+  && bad "--mcp --stop succeeded with no server running" \
+  || ok "--mcp --stop reports there is nothing to stop"
+
+$RUN --mcp --port "$MCP_PORT" > "$WORK/mcp.out" 2>&1 &
+MCP_PID=$!
+# The model has to load before the port opens; poll rather than sleep a
+# guessed number of seconds.
+WAITED=0
+while [ "$WAITED" -lt 90 ]; do
+  curl -s -m 2 "$MCP_URL" 2>/dev/null | grep -q '"ragana"' && break
+  sleep 2
+  WAITED=$((WAITED + 2))
+done
+
+curl -s -m 5 "$MCP_URL" 2>/dev/null | grep -q '"ragana"' \
+  && ok "the server identifies itself on GET (after ${WAITED}s)" \
+  || bad "the server never came up: $(head -3 "$WORK/mcp.out")"
+
+[ -f "$WORK/mcp.json" ] && ok "the record names the running server" \
+  || bad "no mcp.json was written"
+
+rpc '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+  | grep -q '"serverInfo"' \
+  && ok "initialize answers with serverInfo" || bad "initialize did not answer"
+
+rpc '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | grep -q 'ragana_search' \
+  && ok "tools/list offers ragana_search" || bad "tools/list does not offer the tool"
+
+# 🔴 THE POINT OF THE SERVER. Everything above can pass while the
+# search returns nothing, which is exactly what happened the first time
+# the unit tests ran: the document had not been indexed and the handshake
+# was perfect. The corpus of this run is indexed by section 3.
+ANSWER=$(rpc '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ragana_search","arguments":{"query":"что написано в договоре"}}}')
+echo "$ANSWER" | grep -q 'ragana-context' \
+  && ok "tools/call returns a context block from the real index" \
+  || bad "tools/call found nothing: $(echo "$ANSWER" | head -c 200)"
+
+# A second server on the same workspace must refuse, not take the port
+# away or leave a second record behind.
+$RUN --mcp --port "$MCP_PORT" > "$WORK/mcp2.out" 2>&1 \
+  && bad "a second server started on a taken port" \
+  || ok "a second start refuses while one is running"
+
+# Malformed input costs the request and not the port: the control is
+# that the server still answers afterwards.
+curl -s -m 5 -X POST "$MCP_URL" -H 'Content-Type: application/json' -d '{not json' 2>/dev/null \
+  | grep -q '32700' && ok "malformed JSON is a parse error" || bad "malformed JSON was not reported"
+rpc '{"jsonrpc":"2.0","id":4,"method":"tools/list"}' | grep -q 'ragana_search' \
+  && ok "and the server is still alive after it" || bad "the server died on bad input"
+
+# Stopping from ANOTHER process — the thing no unit test can cover.
+$RUN --mcp --stop > "$WORK/mcpstop.out" 2>&1 \
+  && ok "--mcp --stop reports success" || bad "--mcp --stop failed: $(cat "$WORK/mcpstop.out")"
+
+sleep 1
+curl -s -m 3 "$MCP_URL" > /dev/null 2>&1 \
+  && bad "the port is still answering after --stop" || ok "the port was released"
+[ -f "$WORK/mcp.json" ] && bad "the record outlived the server" || ok "the record was cleared"
+
+wait "$MCP_PID" 2>/dev/null || true
+
 # ---------- 14. reset ----------
 # LAST on purpose: it empties the index that every section above
 # searches. Run earlier, it made the context block correctly empty

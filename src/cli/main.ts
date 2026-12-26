@@ -20,7 +20,7 @@ import {
   cmdOpen, cmdStatus, cmdIndex, cmdSearch, cmdReset, cmdAdd,
   cmdProjects, cmdRmProject, cmdRenameProject, cmdRmLink, cmdSearches, cmdSettings,
   cmdSetup,
-  cmdContext, cmdHook, cmdInstall, cmdUninstall, EXIT,
+  cmdContext, cmdHook, cmdMcp, cmdInstall, cmdUninstall, EXIT,
   type CommandContext,
 } from './commands.ts';
 import { ensureAssets } from './setup.ts';
@@ -38,8 +38,9 @@ const ACTIONS = [
   'index', 'search', 'add', 'open', 'gui', 'status', 'reset',
   'projects', 'rm-project', 'rename-project', 'rm-link', 'searches', 'settings',
   'setup',
-  // The agent surfaces: the two ways into a prompt, and the installer
-  'context', 'hook', 'install', 'uninstall',
+  // The agent surfaces: the two ways into a prompt, the MCP server,
+  // and the installer
+  'context', 'hook', 'mcp', 'install', 'uninstall',
   'help',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
@@ -63,7 +64,11 @@ export type Action = (typeof ACTIONS)[number];
 // `--status --json` whether the environment is ready, and offers one
 // button that runs `--setup` with the progress on its own screen.
 const NEEDS_ASSETS = new Set<Action>([
-  'index', 'search', 'context', 'hook',
+  // 🔴 `mcp` IS HERE: the server searches, so it needs the model like
+  // any other search — and unlike the TUI it has no screen on which to
+  // offer a setup button. Better it prepares before it takes the port
+  // than answers every tools/call with the same failure.
+  'index', 'search', 'context', 'hook', 'mcp',
 ]);
 
 /**
@@ -78,6 +83,8 @@ const UNASKED = new Set<Action>(['hook', 'context']);
 const BOOLEAN = new Set([
   'json', 'quiet', 'no-expand', 'help', 'version', 'media', 'no-media', 'force',
   'local',
+  // --mcp --stop: stop the server holding the port instead of starting one.
+  'stop',
   // The hook indexes before it searches; this turns that off. See
   // src/cli/autoindex.ts for why it is on by default and budgeted.
   'no-auto-index',
@@ -86,7 +93,7 @@ const BOOLEAN = new Set([
 /** Flags that take a value. */
 const VALUED = new Set([
   'k', 'mode', 'asr', 'lang', 'home', 'min-score',
-  'project', 'max-chars', 'index-budget',
+  'project', 'max-chars', 'index-budget', 'port',
 ]);
 
 /**
@@ -241,6 +248,8 @@ ${C.b('In an agent')}
   ${C.c('ragana --install claude')}      the prompt hook and the search skill
   ${C.c('ragana --install command')}     the /ragana-search command for Claude Code
   ${C.c('ragana --install codex')}       the same command for Codex
+  ${C.c('ragana --mcp')}                 MCP server over HTTP for any MCP client
+                              ${C.dim('--port 53901 by default; --mcp --stop ends it')}
   ${C.c('ragana --uninstall')}           remove the hook, the skill and the commands
                               ${C.dim('into ~/.claude; --local for ./.claude')}
 
@@ -262,6 +271,8 @@ ${C.b('Modifiers')}
   --asr <model>      tiny | base | small
   --lang <languages> OCR languages, e.g. rus+eng+deu
   --home <path>      keep the projects here instead of ~/.ragana
+  --port <N>         the MCP server's port, with --mcp
+  --stop             stop the MCP server instead of starting one
 
 ${C.b('Exit codes')}
   0 success · 2 bad usage · 3 empty index · 4 nothing found
@@ -378,6 +389,7 @@ async function main(): Promise<number> {
     case 'searches': return cmdSearches(ctx, prompt);
     case 'context': return cmdContext(ctx, prompt);
     case 'hook': return cmdHook(ctx);
+    case 'mcp': return cmdMcp(ctx);
     case 'install': return cmdInstall(ctx, prompt);
     case 'uninstall': return cmdUninstall(ctx, prompt);
 
