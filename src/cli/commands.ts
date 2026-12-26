@@ -584,12 +584,28 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
     const out = await session.search(prompt, {
       k,
       expand: flags['no-expand'] !== true,
-      mode: str(flags.mode, 'hybrid') as 'hybrid' | 'vector' | 'lexical',
       onProgress: report,
       ...(flags['min-score'] ? { minScore: Number(flags['min-score']) } : {}),
     });
     const res = out.result;
-    const shown = out.citations;
+    // 🔴 WHAT BOTH METHODS AGREED ON, like the hook and --context.
+    // Measured on an 81-file base: the junk question "рецепт борща"
+    // returned a lead scoring 0.0164 here while `--hook` returned ZERO
+    // BYTES for the same words. The threshold was never the difference
+    // — `renderContext` keeps only `via === 'hybrid'` and this command
+    // did not call it, so the two surfaces disagreed about what counts
+    // as an answer and the looser one was the one a person reads.
+    //
+    // With a single search mode, agreement is always a real signal.
+    // `--json` stays raw below: that is the documented escape hatch for
+    // a caller that wants to judge weak leads itself (`find`).
+    const shown = flags.json
+      ? out.citations
+      : out.citations.filter((c) => c.via === 'hybrid');
+    // The printing loop below reads `res.citations` (which carry
+    // `.chunk`), so the same filter has to be applied to THAT list —
+    // `out.citations` are the flattened wire shape and have no chunk.
+    const printable = res.citations.filter((c) => c.via === 'hybrid');
     report({ phase: 'done', done: 1, total: 1 });
 
     if (flags.json) {
@@ -619,7 +635,7 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
 
     const { sourceOf } = await import('./search.ts');
     console.log();
-    res.citations.slice(0, shown.length).forEach((c, i) => {
+    printable.slice(0, shown.length).forEach((c, i) => {
       // The same words as the block and the screen use (core/cite.mjs);
       // a third vocabulary for the same three cases is a third thing to
       // keep in step.
@@ -680,14 +696,10 @@ export async function cmdContext(
       return EXIT.emptyIndex;
     }
     const k = kOf(flags);
-    // 🔴 --mode AND --no-expand REACH THIS COMMAND. They did not: the
-    // block was built by a hybrid search whatever was asked for, so a
-    // caller that set "words only" got meaning+words and nothing said
-    // so (measured — the two blocks were byte-identical).
-    const mode = str(flags.mode, 'hybrid') as 'hybrid' | 'vector' | 'lexical';
+    // 🔴 --no-expand REACHES THIS COMMAND. It did not, and nothing
+    // said so. (`--mode` used to be here too; there is one mode now.)
     const out = await session.search(prompt, {
       k,
-      mode,
       expand: flags['no-expand'] !== true,
       ...(flags['min-score'] ? { minScore: Number(flags['min-score']) } : {}),
     });
@@ -707,11 +719,6 @@ export async function cmdContext(
 
     const block = renderContext(out, prompt, {
       maxChunks: k,
-      // 🔴 ONE ARM CANNOT AGREE WITH ITSELF. The rule keeps only what
-      // both ranked, and in vector or lexical mode nothing is ever
-      // 'hybrid' — so honouring --mode without this would turn the
-      // block permanently empty instead of narrow.
-      ...(mode === 'hybrid' ? {} : { requireAgreement: false }),
       ...(flags['max-chars'] ? { maxChars: Number(flags['max-chars']) } : {}),
     });
     if (!block) return EXIT.notFound;

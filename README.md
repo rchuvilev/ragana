@@ -83,20 +83,25 @@ recording cites `standup.wav [8.1s–12.8s]`, so you can go and listen.
 A 71-document corpus with deliberate distractors (near-duplicate policy
 revisions, a glossary, meeting notes), 38 literal questions:
 
-| Mode | Recall@1 | MRR |
+| Retrieval | Recall@1 | MRR |
 |---|---|---|
-| **hybrid** (default) | **97%** | **0.987** |
-| vector | 97% | 0.977 |
-| lexical | 100% | 1.000 |
+| **hybrid** (the only mode) | **97%** | **0.987** |
+| vectors alone | 97% | 0.977 |
+| keywords alone | 100% | 1.000 |
 
 By source type, hybrid got **24/24 text, 4/4 PDF, 4/4 OCR, 6/6 audio** at
 rank 1 — multimodal retrieval is not a demo path here.
 
-**The honest part.** On 20 *paraphrased* questions that share no vocabulary
-with the documents, the same corpus gives hybrid 50% / vector 60% /
-**lexical 20%**. Keyword search collapses when the words differ; that is
-precisely why the default is hybrid. Any RAG benchmark that reports only
-literal questions is measuring its own test set.
+**The honest part, and why there is only one mode.** On 20 *paraphrased*
+questions that share no vocabulary with the documents, the same corpus gives
+hybrid 50% / vectors 60% / **keywords 20%**. Keyword search collapses when
+the words differ. Those single-arm numbers are why the choice was removed
+rather than exposed: a mode that wins on literal questions and loses by 30
+points on real ones is a setting that exists to be set wrong. Any RAG
+benchmark reporting only literal questions is measuring its own test set.
+
+Agreement between the two arms is also the junk filter: an excerpt only one
+of them found is not returned at all, on every surface.
 
 Junk prompts ("ship it", "run the tests") return **zero bytes** — measured
 through the agent hook, not just claimed.
@@ -183,7 +188,6 @@ have been the largest thing in the package — `Bun.serve` already ships.
 |---|---|
 | `--index` `--search` `--add` `--rm-link` | the knowledge base |
 | `--project <name>` `--projects` `--rm-project` | separate bases |
-| `--mode hybrid\|vector\|lexical` | how to rank |
 | `--k <N>` `--min-score <N>` `--no-expand` | how much, how sure |
 | `--media` `--asr tiny\|base\|small` `--lang rus+eng` | audio and OCR |
 | `--json` | machine-readable, everywhere |

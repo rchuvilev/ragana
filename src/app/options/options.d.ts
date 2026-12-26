@@ -11,7 +11,6 @@ export type SearchMode = 'hybrid' | 'vector' | 'lexical';
 export type AsrModel = 'tiny' | 'base' | 'small';
 
 export interface SearchOptions {
-  mode: SearchMode;
   /** How many citations. '' — the command's own number. */
   k: string;
   /** The cosine floor for the meaning arm. '' — the command's own. */

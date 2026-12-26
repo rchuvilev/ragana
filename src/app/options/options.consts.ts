@@ -17,7 +17,6 @@ import type { Field, Options } from './options.d';
  */
 export const DEFAULT_OPTIONS: Options = {
   search: {
-    mode: 'hybrid',
     k: '',
     minScore: '',
     maxChars: '',
@@ -31,14 +30,6 @@ export const DEFAULT_OPTIONS: Options = {
 
 /** The panel, in order. The headings come from the group. */
 export const FIELDS: readonly Field[] = [
-  {
-    group: 'search',
-    key: 'mode',
-    label: 'mode',
-    hint: 'both arms, meaning only, or words only',
-    kind: 'choice',
-    choices: ['hybrid', 'vector', 'lexical'],
-  },
   {
     group: 'search',
     key: 'k',

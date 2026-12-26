@@ -60,6 +60,16 @@ describe('parseArgs: the agent surfaces', () => {
     expect(a.prompt).toBe('claude');
   });
 
+  test('🔴 --mcp is an action and --port carries its value', () => {
+    // Same class of defect as the auto-index flags: added to the code
+    // and not to the parser, where it exits badUsage and prints
+    // nothing anybody reads.
+    expect(parseArgs(['--mcp']).action).toBe('mcp');
+    expect(parseArgs(['--mcp']).unknown).toEqual([]);
+    expect(parseArgs(['--mcp', '--port', '53901']).flags.port).toBe('53901');
+    expect(parseArgs(['--mcp', '--stop']).flags.stop).toBe(true);
+  });
+
   test('🔴 the auto-index switches are known flags', () => {
     // They were added to the hook and NOT to the parser. The hook then
     // exited with badUsage on `--no-auto-index`: 0 bytes in 0.13 s,

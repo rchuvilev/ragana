@@ -17,7 +17,6 @@ import { DEFAULT_OPTIONS } from './options.consts';
  */
 export function searchFlags(o: SearchOptions): string[] {
   const out: string[] = [];
-  if (o.mode !== DEFAULT_OPTIONS.search.mode) out.push('--mode', o.mode);
   if (o.k.trim()) out.push('--k', o.k.trim());
   if (o.minScore.trim()) out.push('--min-score', o.minScore.trim());
   return out;

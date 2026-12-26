@@ -22,7 +22,8 @@ test('🔴 untouched SEARCH options send nothing at all', () => {
 });
 
 test('every search option becomes its own flag', () => {
-  expect(searchFlags({ ...DEFAULT_OPTIONS.search, mode: 'vector' })).toEqual(['--mode', 'vector']);
+  // `mode` was here and is gone: one search mode, so there is nothing
+  // to pass. See test/hybrid-only.test.ts.
   expect(searchFlags({ ...DEFAULT_OPTIONS.search, k: '3' })).toEqual(['--k', '3']);
   expect(searchFlags({ ...DEFAULT_OPTIONS.search, minScore: '0.8' }))
     .toEqual(['--min-score', '0.8']);
@@ -46,12 +47,16 @@ test('🔴 the indexing half sends EVERY field, off included', () => {
 });
 
 test('a choice wraps in both directions, a toggle flips', () => {
-  const mode = find('mode');
-  let o = stepped(DEFAULT_OPTIONS, mode, +1);
-  expect(valueOf(o, mode)).toBe('vector');
-  o = stepped(stepped(o, mode, +1), mode, +1);
-  expect(valueOf(o, mode)).toBe('hybrid');          // three choices, back to the first
-  expect(valueOf(stepped(DEFAULT_OPTIONS, mode, -1), mode)).toBe('lexical');
+  // Demonstrated on `asr`, the choice field that remains: tiny ->
+  // base -> small -> tiny. The wrap-around is what is under test, not
+  // the particular field.
+  // The default is `base`, the middle of tiny -> base -> small.
+  const asr = find('asr');
+  let o = stepped(DEFAULT_OPTIONS, asr, +1);
+  expect(valueOf(o, asr)).toBe('small');
+  o = stepped(stepped(o, asr, +1), asr, +1);
+  expect(valueOf(o, asr)).toBe('base');             // three choices, all the way round
+  expect(valueOf(stepped(DEFAULT_OPTIONS, asr, -1), asr)).toBe('tiny');
 
   const media = find('media');
   expect(valueOf(DEFAULT_OPTIONS, media)).toBe('on');
@@ -69,8 +74,8 @@ test('the reset row edits nothing itself', () => {
 test('a text field takes what was typed, and only a text field', () => {
   const k = find('k');
   expect(valueOf(typed(DEFAULT_OPTIONS, k, '7'), k)).toBe('7');
-  const mode = find('mode');
-  expect(typed(DEFAULT_OPTIONS, mode, 'nonsense')).toEqual(DEFAULT_OPTIONS);
+  const asr = find('asr');
+  expect(typed(DEFAULT_OPTIONS, asr, 'nonsense')).toEqual(DEFAULT_OPTIONS);
 });
 
 test('🔴 a field takes only characters its value can be made of', () => {

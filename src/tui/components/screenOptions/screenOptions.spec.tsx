@@ -48,33 +48,37 @@ function Harness() {
 test('both groups and every option are on screen', () => {
   const { lastFrame } = render(<Harness />);
   const frame = lastFrame() ?? '';
-  for (const label of ['SEARCH', 'INDEXING', 'mode', 'citations', 'speech', 'ocr languages']) {
+  for (const label of ['SEARCH', 'INDEXING', 'citations', 'speech', 'ocr languages']) {
     expect(frame).toContain(label);
   }
 });
 
 test('→ walks a choice and writes it back', async () => {
+  // 🔴 `asr`, because `mode` is gone: there is one search mode now, so
+  // the only choice field left is the speech model. The behaviour
+  // under test — right arrow cycles a choice and writes it back — is
+  // unchanged; only the field it is demonstrated on moved.
   const { stdin, lastFrame } = render(<Harness />);
-  stdin.write('\x1b[C'); // right arrow, on the first field (mode)
+  for (let i = 0; i < 4; i += 1) stdin.write('\x1b[B'); // down to `speech model`
   await tick();
-  expect(latest.search.mode).toBe('vector');
-  expect(lastFrame()).toContain('vector');
+  stdin.write('\x1b[C');
+  await tick();
+  expect(latest.index.asr).toBe('small');   // default base -> small
+  expect(lastFrame()).toContain('small');
 });
 
 test('↓ moves the cursor, and the arrows then edit THAT field', async () => {
   const { stdin } = render(<Harness />);
-  stdin.write('\x1b[B'); // down: mode -> citations (a text field)
-  stdin.write('\x1b[B'); // down: citations -> min score
+  stdin.write('\x1b[B'); // down: citations -> min score (a text field)
   await tick();
   stdin.write('\x1b[C'); // a text field ignores the arrows
   await tick();
-  expect(latest.search.mode).toBe('hybrid');
   expect(latest.search.minScore).toBe('');
 });
 
 test('🔴 typing lands in the selected text field, not in the question', async () => {
   const { stdin } = render(<Harness />);
-  stdin.write('\x1b[B'); // down to "citations"
+  // `citations` is the first field now that `mode` is gone.
   await tick();
   stdin.write('3');
   await tick();
@@ -87,23 +91,23 @@ test('🔴 keys that arrive together are not applied to a stale cursor', async (
   // one place instead of two.
   const { stdin } = render(<Harness />);
   stdin.write('\x1b[B'); stdin.write('\x1b[B');
-  stdin.write('\x1b[B'); stdin.write('\x1b[B');
-  stdin.write('\x1b[C');                       // on "speech" by now
+  stdin.write('\x1b[B'); stdin.write('\x1b[C'); // on "speech" by now
   await tick();
   expect(latest.index.media).toBe(false);
-  expect(latest.search.mode).toBe('hybrid');    // the field it left is untouched
+  expect(latest.search.k).toBe('');             // the field it left is untouched
 });
 
 test('🔴 two steps in one batch are two steps', async () => {
   const { stdin } = render(<Harness />);
+  for (let i = 0; i < 4; i += 1) stdin.write('\x1b[B'); // to `speech model`
   stdin.write('\x1b[C'); stdin.write('\x1b[C');
   await tick();
-  expect(latest.search.mode).toBe('lexical');   // hybrid -> vector -> lexical
+  expect(latest.index.asr).toBe('tiny');        // base -> small -> tiny
 });
 
 test('a toggle flips with either arrow', async () => {
   const { stdin } = render(<Harness />);
-  for (let i = 0; i < 4; i++) stdin.write('\x1b[B'); // down to "speech"
+  for (let i = 0; i < 3; i++) stdin.write('\x1b[B'); // down to "speech"
   await tick();
   stdin.write('\x1b[D');
   await tick();
@@ -116,7 +120,7 @@ test('🔴 an indexing change is PERSISTED as it is made', async () => {
   // indexed in the wrong alphabet and nothing says so.
   saved = [];
   const { stdin } = render(<Harness />);
-  for (let i = 0; i < 4; i++) stdin.write('\x1b[B'); // down to "speech"
+  for (let i = 0; i < 3; i++) stdin.write('\x1b[B'); // down to "speech"
   await tick();
   stdin.write('\x1b[C');
   await tick();
@@ -129,9 +133,12 @@ test('a search change is NOT persisted — it is this session\'s', async () => {
   // Cleared AFTER mounting: a panel torn down by an earlier test
   // writes on its way out, which is the behaviour below.
   saved = [];
-  stdin.write('\x1b[C');   // mode: hybrid -> vector
+  // 🔴 A SEARCH FIELD, which is the whole point of this test: the
+  // indexing half IS persisted, so demonstrating it on `asr` would
+  // assert the opposite of the name. `citations` is first.
+  stdin.write('4');
   await tick();
-  expect(latest.search.mode).toBe('vector');
+  expect(latest.search.k).toBe('4');
   expect(saved).toHaveLength(0);
 });
 
@@ -140,7 +147,6 @@ test('🔴 a letter never reaches a number field', async () => {
   // with no explanation, so the key is filtered rather than the value
   // checked afterwards.
   const { stdin } = render(<Harness />);
-  stdin.write('\x1b[B');   // down to "citations"
   await tick();
   stdin.write('7');
   await tick();
@@ -163,14 +169,15 @@ test('🔴 an empty field SHOWS what the command would do', async () => {
 test('Enter on the last row resets every field, on disk too', async () => {
   saved = [];
   const { stdin } = render(<Harness />);
-  stdin.write('\x1b[C');                            // mode -> vector
-  for (let i = 0; i < 4; i++) stdin.write('\x1b[B'); // down to "speech"
+  for (let i = 0; i < 3; i++) stdin.write('\x1b[B'); // down to "speech" (toggle)
   stdin.write('\x1b[C');                            // speech -> off
+  stdin.write('\x1b[B');                            // down to "speech model"
+  stdin.write('\x1b[C');                            // asr: base -> small
   await tick();
-  expect(latest.search.mode).toBe('vector');
+  expect(latest.index.asr).toBe('small');
   expect(latest.index.media).toBe(false);
 
-  for (let i = 0; i < 3; i++) stdin.write('\x1b[B'); // down to "reset to defaults"
+  for (let i = 0; i < 2; i++) stdin.write('\x1b[B'); // down to "reset to defaults"
   await tick();
   stdin.write('\r');
   await tick();
@@ -182,7 +189,7 @@ test('Enter anywhere else does nothing', async () => {
   const { stdin } = render(<Harness />);
   stdin.write('\r');
   await tick();
-  expect(latest.search.mode).toBe('hybrid');
+  expect(latest).toEqual(DEFAULT_OPTIONS);
 });
 
 test('🔴 closing the panel writes the text field', async () => {
@@ -191,7 +198,7 @@ test('🔴 closing the panel writes the text field', async () => {
   const { stdin, unmount } = render(<Harness />);
   await tick();
   saved = [];
-  for (let i = 0; i < 6; i++) stdin.write('\x1b[B'); // down to "ocr languages"
+  for (let i = 0; i < 5; i++) stdin.write('\x1b[B'); // down to "ocr languages"
   await tick();
   stdin.write('deu');
   await tick();

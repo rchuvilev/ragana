@@ -92,7 +92,7 @@ const BOOLEAN = new Set([
 
 /** Flags that take a value. */
 const VALUED = new Set([
-  'k', 'mode', 'asr', 'lang', 'home', 'min-score',
+  'k', 'asr', 'lang', 'home', 'min-score',
   'project', 'max-chars', 'index-budget', 'port',
 ]);
 
@@ -262,7 +262,6 @@ ${C.b('Modifiers')}
   --json             machine-readable output (for pipelines)
   --project <name>   which knowledge base to use
   --k <N>            how many citations (10 by default)
-  --mode <mode>      hybrid | vector | lexical
   --min-score <N>    similarity threshold, 0.811 by default
                      ${C.dim('(below it we consider nothing found)')}
   --no-expand        do not expand the query with synonyms
