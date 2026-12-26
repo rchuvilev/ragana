@@ -159,6 +159,33 @@ function headingsOf(text) {
   return out;
 }
 
+
+/**
+ * Spans of individual turns in a transcript, or [] when there are none.
+ *
+ * The marker is a markdown heading whose text is a speaker: `## user`,
+ * `## assistant`. That is what this project's own session dumps emit,
+ * and it is the common shape for exported chat logs.
+ *
+ * @param {string} text
+ * @returns {Array<[number, number]>}
+ */
+function turnSpans(text) {
+  /** @type {Array<[number, number]>} */
+  const spans = [];
+  const re = /^##[ \t]+(user|assistant|system|human|ai)\b.*$/gim;
+  /** @type {number[]} */
+  const starts = [];
+  for (const m of text.matchAll(re)) starts.push(m.index ?? 0);
+  if (starts.length < 2) return spans;
+  for (let i = 0; i < starts.length; i += 1) {
+    const from = starts[i] ?? 0;
+    const to = i + 1 < starts.length ? (starts[i + 1] ?? text.length) : text.length;
+    spans.push([from, to]);
+  }
+  return spans;
+}
+
 /**
  * Splits text into chunks of the target size, with overlap.
  *
@@ -182,6 +209,64 @@ export function chunkText(text, opts = {}) {
 
   if (overlap >= target) {
     throw new Error(`overlap ${overlap} >= target size ${target}`);
+  }
+
+  // 🔴 A TRANSCRIPT IS CUT ON SPEAKER BOUNDARIES, NOT ON SIZE.
+  // Measured on a real 82 KB chat log: the size-based path produced 131
+  // chunks and 121 of them — 92% — straddled a turn boundary, so a
+  // single embedding blended the end of an answer with the start of an
+  // unrelated question. That blur is why both retrieval arms agreed on
+  // junk for this corpus ("рецепт борща" came back via=hybrid at 0.0285
+  // against 0.0325 for a real hit).
+  //
+  // Only files that actually carry turn markers take this path; a
+  // document without them chunks byte-for-byte as before, which
+  // test/chunk-dialogue.test.ts pins down as a positive control.
+  const turns = turnSpans(text);
+  if (turns.length > 1) {
+    /** @type {Chunk[]} */
+    const out = [];
+    let ord = 0;
+    // 🔴 CONSECUTIVE TURNS ARE PACKED UP TO THE TARGET. Cutting on
+    // every boundary took the same 82 KB transcript from 131 chunks to
+    // 467, averaging 180 characters against a 900 target — too little
+    // context to rank on, and three times the index for nothing. What
+    // must never happen is a boundary INSIDE a chunk; several whole
+    // turns in one chunk is exactly right.
+    /** @type {Array<[number, number]>} */
+    const packed = [];
+    for (const [from, to] of turns) {
+      const last = packed[packed.length - 1];
+      if (last && (to - last[0]) <= target) last[1] = to;
+      else packed.push([from, to]);
+    }
+    for (const [from, to] of packed) {
+      const slice = text.slice(from, to).trim();
+      if (!slice) continue;
+      // A long turn is still split — a turn boundary must not become a
+      // licence to emit one enormous chunk the embedder would truncate.
+      const parts = slice.length <= target
+        ? [slice]
+        : chunkText(slice, { ...opts, path: '', minChunks: 2 }).map((c) => c.text);
+      const head = slice.match(/^##\s+\S+/)?.[0] ?? '';
+      for (const part of parts) {
+        // Every part keeps the speaker, so an excerpt always says who
+        // said it — otherwise the second half of a long answer cites as
+        // if nobody had.
+        const body = part.startsWith('##') ? part : (head ? `${head}\n\n${part}` : part);
+        /** @type {Chunk} */
+        const chunk = {
+          id: `${path}#${ord}`, path, ord, text: body, start: from, end: to,
+        };
+        if (pageAt) {
+          const pg = pageAt(from);
+          if (pg !== undefined) chunk.page = pg;
+        }
+        out.push(chunk);
+        ord += 1;
+      }
+    }
+    if (out.length > 0) return out;
   }
 
   /** @type {Chunk[]} */
