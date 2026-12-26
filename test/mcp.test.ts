@@ -143,6 +143,40 @@ describe('the MCP server', () => {
     expect(json.error ?? json.result.isError).toBeTruthy();
   });
 
+  test('🔴 the model is warmed up in the background, not on the first call', async () => {
+    // Measured against the published 1.2.4 on an 81-file base: the
+    // FIRST tools/call took 9.59 s and the second 0.22 s — 43x, and the
+    // first is the one a client sees. `startMcpServer` now kicks off
+    // the load as soon as it has the port, so the wait happens while
+    // nobody is asking.
+    //
+    // The assertion is on the PROMISE the server exposes, not on a
+    // timing: a stopwatch here would be a flake on a loaded machine.
+    const dir = await mkdtemp(join(tmpdir(), 'ragana-warm-'));
+    const { layout } = await ensureWorkspace(dir, 'default');
+    let loads = 0;
+    const handle = await startMcpServer({
+      layout, port: 0,
+      makeEmbedder: async () => { loads += 1; return stubEmbedder(); },
+    });
+    running = handle;
+
+    await handle.ready;
+    expect(loads).toBe(1);
+
+    // And the search does NOT load it a second time: one model per
+    // server, which is the reason the session is held open at all.
+    await fetch(`http://127.0.0.1:${handle.port}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: { name: 'ragana_search', arguments: { query: 'anything' } },
+      }),
+    });
+    expect(loads).toBe(1);
+  });
+
   test('stop() releases the port', async () => {
     const { handle, url } = await serve();
     const port = handle.port;

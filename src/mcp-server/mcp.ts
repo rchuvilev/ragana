@@ -48,6 +48,16 @@ export interface McpServerOptions {
 export interface McpServerHandle {
   port: number;
   url: string;
+  /**
+   * Resolves once the embedding model is loaded and the server can
+   * answer a search at full speed.
+   *
+   * 🔴 IT IS NOT AWAITED BEFORE THE PORT OPENS, on purpose: a client
+   * that connects during the warm-up gets a slow first answer, which
+   * is strictly better than a connection refused. Awaiting it here
+   * would just move the 9.6 s from the first call to the startup.
+   */
+  ready: Promise<void>;
   stop(): void;
 }
 
@@ -181,6 +191,21 @@ export async function startMcpServer(opts: McpServerOptions): Promise<McpServerH
     }
   };
 
+  // 🔴 WARM UP IN THE BACKGROUND. Measured on an 81-file base: the
+  // first tools/call took 9.59 s and the second 0.22 s — 43x, and the
+  // first is the one any client sees. The load is started as soon as
+  // the port exists, so the wait happens while nobody is asking.
+  //
+  // Failures are swallowed: a model that cannot load will fail the
+  // search too, and THAT is where the error belongs — a rejected
+  // promise nobody awaits is an unhandled rejection that kills the
+  // process, taking the server down for a reason it could have
+  // reported per-request.
+  const ready = session.embedderFor().then(
+    () => { /* loaded */ },
+    () => { /* reported by the search that needs it */ },
+  );
+
   const server = Bun.serve({
     port: opts.port,
     hostname: opts.hostname ?? '127.0.0.1',
@@ -191,6 +216,7 @@ export async function startMcpServer(opts: McpServerOptions): Promise<McpServerH
   return {
     port: server.port,
     url: `http://${opts.hostname ?? '127.0.0.1'}:${server.port}/mcp`,
+    ready,
     stop: () => {
       server.stop(true);
       session.close();
