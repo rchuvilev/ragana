@@ -108,6 +108,29 @@ through the agent hook, not just claimed.
 
 ---
 
+## What was measured and left out
+
+Two standard RAG upgrades were implemented far enough to measure, then
+dropped. The measurements are the reason, and they are here so nobody
+re-derives them.
+
+**Cross-encoder reranking.** `bge-reranker-base` (multilingual
+XLM-RoBERTa, 266 MB int8) separates our worst case beautifully: on a
+question this engine answers wrongly, the correct passage scored
+**-0.047** and every wrong one **-10.0 to -10.2** — against 0.0328 vs
+0.0291 from the current ranking. It is not shipped because of speed:
+**~1.27 s per pair**, linearly (1 pair 897 ms, 20 pairs 25.4 s), on
+WASM with one thread. Capping to `max_length=128` makes it *worse*
+(2.6 s/pair). The whole hook costs 5 s today; reranking the top 10 would
+cost 12.5 s. Worth revisiting with a native ONNX runtime or GPU.
+
+**HyDE and contextual retrieval.** Both need a generative model — HyDE
+to invent a hypothetical answer, contextual retrieval to write a prefix
+for every chunk at index time. This stack has no LLM and adding one
+would end "runs offline, no API key". The offline half of HyDE's idea —
+expanding the query with vocabulary that co-occurs with it **in your
+index** — ships instead, as pseudo-relevance feedback.
+
 ## Install
 
 ```sh
