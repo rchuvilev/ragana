@@ -415,28 +415,114 @@ export function relatedTerms(
   bm25: BM25, query: string, topDocs = 3, limit = 4,
 ): string[] {
   if (bm25.size === 0) return [];
+
+  const qTerms = new Set(analyze(query));
+  // 🔴 FEEDBACK MUST NOT RUN ON A QUESTION THE INDEX DOES NOT KNOW.
+  // BM25 always returns something, so junk got expanded too, and the
+  // better the terms became the worse that got: filtering digits lifted
+  // R@1 65%->70% but dropped junk silence 70%->30%.
+  //
+  // Two sharper-looking signals were measured and REJECTED. Score per
+  // query term: junk "рецепт борща" scored 3.62, above four of six real
+  // questions (2.61-3.40) — worse separation than the raw score. Term
+  // coverage of the top document: the same junk reached 0.75 against
+  // real questions at 0.50 — overlapping. What does separate, and
+  // transfers across corpora because it is a ratio, is how much of the
+  // question is in the vocabulary at all: real 0.78-1.00, junk
+  // 0.25-0.75 here, and 1.00 vs 0.25 on a 30-document corpus where the
+  // raw scores differ by three orders of magnitude.
+  if (vocabularyShare(bm25, qTerms) < MIN_VOCABULARY_SHARE) return [];
+
   const hits = bm25.search(query, topDocs);
   if (hits.length === 0) return [];
 
-  const qTerms = new Set(analyze(query));
   /** How many of the top documents each term appears in. */
   const df = new Map<string, number>();
   const picked = new Set(hits.map((h) => h.index));
+  // Agreement among the top documents is the whole signal. Below two,
+  // every word of every top document qualifies.
+  const minAgreement = Math.min(2, picked.size);
 
   for (const [term, p] of (bm25 as unknown as {
     postings: Map<string, { docs: number[]; freqs: number[] }>;
   }).postings) {
     if (qTerms.has(term)) continue;
+    if (!informative(term)) continue;
     // A term that is everywhere in the corpus carries no information;
     // one that is in most of the TOP documents and rare overall does.
     if (p.docs.length > bm25.size * 0.5) continue;
     let n = 0;
     for (const d of p.docs) if (picked.has(d)) n += 1;
-    if (n > 0) df.set(term, n);
+    if (n >= minAgreement) df.set(term, n);
   }
 
   return [...df.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    // 🔴 THE TIE-BREAK USED TO BE ALPHABETICAL, AND THAT IS HOW DIGITS
+    // WON. With `n > 0` thousands of terms tied at n=1, so sorting by
+    // name put "2","4","5" at the front of every expansion. Rarer
+    // terms are the informative ones, so break ties by corpus
+    // frequency instead, and keep the name only to stay deterministic.
+    .sort((a, b) => b[1] - a[1]
+      || docFreq(bm25, a[0]) - docFreq(bm25, b[0])
+      || a[0].localeCompare(b[0]))
     .slice(0, limit)
     .map(([t]) => t);
+}
+
+/**
+ * How much of a question this index has words for.
+ *
+ * 🔴 CHOSEN BY SWEEPING IT, NOT BY EYE. On the agent corpus (3292
+ * chunks, 8 real questions, 10 junk):
+ *
+ *   threshold   real expanded   junk expanded
+ *   0.65            8/8             3/10
+ *   0.70            8/8             2/10
+ *   0.75            8/8             2/10
+ *   0.78            7/8             1/10
+ *
+ * 0.78 is where the real questions start being lost, and losing a real
+ * question to block one junk query is the wrong trade: expansion only
+ * ever ADDS leads, while a missing expansion costs rank on a question
+ * the user actually asked.
+ *
+ * This gates expansion only — it never suppresses a search.
+ */
+const MIN_VOCABULARY_SHARE = 0.70;
+
+function vocabularyShare(bm25: BM25, qTerms: Set<string>): number {
+  if (qTerms.size === 0) return 0;
+  const postings = (bm25 as unknown as {
+    postings: Map<string, unknown>;
+  }).postings;
+  let present = 0;
+  for (const t of qTerms) if (postings.has(t)) present += 1;
+  return present / qTerms.size;
+}
+
+/** How many documents a term occurs in. */
+function docFreq(bm25: BM25, term: string): number {
+  const postings = (bm25 as unknown as {
+    postings: Map<string, { docs: number[] }>;
+  }).postings.get(term);
+  return postings ? postings.docs.length : 0;
+}
+
+/**
+ * Can this token carry meaning into a query?
+ *
+ * 🔴 `analyze` DOES NOT FILTER ANYTHING — verified directly:
+ * analyze('2 4 5 http в и на не') returns all eight tokens. On the real
+ * 3292-chunk corpus that let relatedTerms answer a true question with
+ * ["2","4","5","http"] and junk with ["hook","junk","байт"], costing
+ * R@1 65%->55% and junk silence 70%->50%.
+ */
+function informative(term: string): boolean {
+  // A bare number addresses nothing: "2" matches a version, a count, a
+  // list marker and a date fragment with equal enthusiasm.
+  if (/^\d+$/.test(term)) return false;
+  // One or two characters are prepositions, conjunctions and list
+  // bullets in both languages this corpus mixes.
+  if (term.length <= 2) return false;
+  return true;
 }

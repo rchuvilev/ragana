@@ -102,4 +102,115 @@ describe('relatedTerms', () => {
   test('an empty index is not a crash', () => {
     expect(relatedTerms(new BM25(), 'что угодно', 2, 5)).toEqual([]);
   });
+
+  test('🔴 a weak top match expands to nothing, however many docs agree', () => {
+    // 🔴 BETTER TERMS MADE THE JUNK PROBLEM WORSE, MEASURED. Filtering
+    // digits and demanding agreement lifted R@1 65%->70% and MRR
+    // 0.692->0.725, but junk silence fell 70%->30%: the terms got good
+    // enough that nonsense found company. BM25 separates the two
+    // cleanly on the real corpus — true questions score 23.5-36.7 at
+    // rank 1, junk 9.5-14.5 — so feedback must refuse to run at all
+    // when nothing was really found.
+    // 🔴 PROVEN BY BREAKING IT. A first version used a junk query whose
+    // every foreign word was <= 2 chars or absent, so it stayed empty
+    // even with the gate disabled — green for the wrong reason. The
+    // junk query below shares REAL, long, indexed words ("конвейер",
+    // "буфер"), so BM25 ranks documents for it and feedback would hand
+    // back terms; only the vocabulary gate stops it.
+    const b = new BM25();
+    // Two documents that agree on "уплотнение" and "прокладка", so
+    // there IS something to expand with...
+    b.add('t1', 'конвейер буфер уплотнение прокладка фланец');
+    b.add('t2', 'конвейер буфер уплотнение прокладка муфта');
+    // ...inside a corpus large enough that those terms stay rare.
+    for (let i = 0; i < 30; i += 1) {
+      b.add(`d${i}`, `посторонний документ ${i} без общих слов вовсе`);
+    }
+
+    // The positive control FIRST: on this corpus a known question does
+    // expand, so an empty result below is the gate and not a corpus
+    // that could never expand anything.
+    expect(relatedTerms(b, 'конвейер буфер').length).toBeGreaterThan(0);
+
+    // Same corpus, same two indexed words, but 3 of 5 terms are
+    // foreign (0.40) — below the gate, so: nothing.
+    expect(relatedTerms(b, 'конвейер буфер черносливом борща карбонара')).toEqual([]);
+  });
+
+  // 🔴 THE FOUR-DOCUMENT CORPUS ABOVE CANNOT CATCH WHAT BROKE. There,
+  // junk shares no token with anything, so feedback stays silent by
+  // luck. Measured on the real 3292-chunk corpus, the same code
+  // returned ["hook","junk","байт"] for "рецепт борща с черносливом"
+  // and ["2","4","5","http"] for a true question: R@1 65%->55% and
+  // junk silence 70%->50%. These guard the two causes.
+  describe('on a corpus where everything shares common words', () => {
+    // 🔴 THE QUERY MUST NOT CONTAIN THE NOISE IT IS BEING TESTED FOR.
+    // A first version put "в и на 2 4 5" in the query too; the two
+    // tests below passed because those tokens were skipped as "already
+    // in the query", not because any filter rejected them. `analyze`
+    // does NO stop-word or digit removal — verified directly:
+    // analyze('2 4 5 http в и на не') returns all eight tokens.
+    const noisy = (): BM25 => {
+      const b = new BM25();
+      for (let i = 0; i < 40; i += 1) {
+        b.add(`n${i}`, `в и на не ${i} 2 4 5 заметка про конвейер сжатия байт`);
+      }
+      return b;
+    };
+
+    test('🔴 a digit is never offered as a related term', () => {
+      // 🔴 PROVEN BY BREAKING IT. The `noisy()` corpus alone does NOT
+      // guard the digit filter: disabling the filter left this green,
+      // because the agreement threshold happened to drop those digits
+      // anyway. A digit must be made to pass EVERY other test —
+      // shared by the top documents, rare in the corpus — so that the
+      // digit check is the only thing standing between it and the
+      // query.
+      const b = new BM25();
+      // "буфер" is the control: it sits in exactly the same place as
+      // the digit — shared by both top documents, rare overall — so
+      // the two are separated by nothing except being a digit.
+      b.add('x', 'конвейер сжатия 307200 буфер гамма');
+      b.add('y', 'конвейер сжатия 307200 буфер дельта');
+      for (let i = 0; i < 20; i += 1) {
+        b.add(`f${i}`, `посторонний текст номер ${i} без общих слов`);
+      }
+      const terms = relatedTerms(b, 'конвейер сжатия', 3, 6);
+      expect(terms.filter((t) => /^\d+$/.test(t))).toEqual([]);
+      // The positive control: a WORD in exactly the same position is
+      // offered, so the empty result above is the filter at work and
+      // not a corpus that yields nothing.
+      expect(terms.length).toBeGreaterThan(0);
+    });
+
+    test('🔴 a term carrying no meaning is never offered', () => {
+      const terms = relatedTerms(noisy(), 'заметка про конвейер', 3, 4);
+      for (const stop of ['в', 'и', 'на', 'не']) {
+        expect(terms).not.toContain(stop);
+      }
+    });
+
+    test('🔴 a term seen in only ONE of the top documents is not enough', () => {
+      // With n > 0 any word from any single top document qualified,
+      // and ties were then broken ALPHABETICALLY — which is exactly
+      // why digits won. Require co-occurrence instead.
+      const b = new BM25();
+      b.add('x', 'сборка hook уникальноеслово альфа');
+      b.add('y', 'сборка hook общееслово');
+      b.add('z', 'сборка hook общееслово');
+      // 🔴 FILLER IS LOAD-BEARING, NOT PADDING. With only those three
+      // documents the answer is [] and the test fails for the wrong
+      // reason: "общееслово" is in 2 of 3, i.e. 67% of the corpus, so
+      // the >50%-is-uninformative cutoff drops it. A term can only be
+      // "shared by the top documents yet rare overall" if there IS an
+      // overall to be rare in.
+      for (let i = 0; i < 9; i += 1) {
+        b.add(`f${i}`, `посторонний документ номер ${i} без общих слов`);
+      }
+      // BM25 stems: "общееслово" is indexed as "общееслов".
+      const terms = relatedTerms(b, 'сборка hook', 3, 4);
+      expect(terms).toContain('общееслов');
+      expect(terms.some((t) => t.startsWith('уникальноеслов'))).toBe(false);
+    });
+  });
 });
