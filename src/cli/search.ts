@@ -6,7 +6,7 @@
 // user cannot verify it.
 
 import { VectorStore } from '../core/vector.mjs';
-import { BM25, stem } from '../core/lexical.mjs';
+import { BM25, stem, analyze } from '../core/lexical.mjs';
 import { rrf, expandQuery, asQuery, splitQuestions } from '../core/fusion.mjs';
 import { link, mergeAdjacent, dropped } from '../core/cite.mjs';
 import { readFile } from 'node:fs/promises';
@@ -228,8 +228,11 @@ export class Searcher {
     const kinds: Array<'lexical' | 'vector'> = [];
 
     for (const part of parts) {
+      // The vocabulary comes from the index, not from a dictionary of
+      // one domain — see `relatedTerms`. One extra BM25 pass, and it
+      // yields nothing for a question that matches nothing.
       const exp = expand
-        ? expandQuery(part, stem)
+        ? expandQuery(part, stem, { vocabulary: relatedTerms(this.bm25, part) })
         : { query: part, added: [] as string[] };
 
       queries.push(exp.query);
@@ -385,4 +388,55 @@ export function sourceOf(chunk: Chunk): string {
   if (chunk.label) return `${name} (${chunk.label})`;
   if (chunk.page !== undefined) return `${name} (p. ${chunk.page})`;
   return name;
+}
+
+/**
+ * Terms the INDEX says belong with this question.
+ *
+ * 🔴 WHY THIS EXISTS. `EXPANSIONS` in core/fusion.mjs is 11 hand-written
+ * rules, every one about insurance or HR. They lifted MRR from 0.77 to
+ * 0.94 on the corpus they were tuned on and fire on nothing else:
+ * measured across 81 files of engineering chat history, not one rule
+ * ever matched and every search reported `added: []`.
+ *
+ * This is the offline stand-in for HyDE. HyDE asks an LLM for a
+ * hypothetical ANSWER and embeds that, which helps because an answer
+ * shares vocabulary with the document rather than with the question.
+ * There is no LLM in this stack and adding one would end "runs offline,
+ * no API key" — so the vocabulary is taken from the documents the
+ * question ALREADY matches, which is classical pseudo-relevance
+ * feedback and costs one extra BM25 pass.
+ *
+ * 🔴 IT MUST RETURN NOTHING FOR A QUESTION THAT MATCHES NOTHING.
+ * Feedback on junk would invent terms and make the junk problem worse,
+ * which is the opposite of what this is for.
+ */
+export function relatedTerms(
+  bm25: BM25, query: string, topDocs = 3, limit = 4,
+): string[] {
+  if (bm25.size === 0) return [];
+  const hits = bm25.search(query, topDocs);
+  if (hits.length === 0) return [];
+
+  const qTerms = new Set(analyze(query));
+  /** How many of the top documents each term appears in. */
+  const df = new Map<string, number>();
+  const picked = new Set(hits.map((h) => h.index));
+
+  for (const [term, p] of (bm25 as unknown as {
+    postings: Map<string, { docs: number[]; freqs: number[] }>;
+  }).postings) {
+    if (qTerms.has(term)) continue;
+    // A term that is everywhere in the corpus carries no information;
+    // one that is in most of the TOP documents and rare overall does.
+    if (p.docs.length > bm25.size * 0.5) continue;
+    let n = 0;
+    for (const d of p.docs) if (picked.has(d)) n += 1;
+    if (n > 0) df.set(term, n);
+  }
+
+  return [...df.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([t]) => t);
 }

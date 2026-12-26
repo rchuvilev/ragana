@@ -84,14 +84,40 @@ const EXPANSIONS = [
  *
  * @param {string} query
  * @param {(s: string) => string} stemFn
+ * @param {{vocabulary?: string[], maxAdded?: number}} [opts]
+ *        `vocabulary` is terms the INDEX says go with this question —
+ *        see `relatedTerms` in src/cli/search.ts.
  * @returns {{query: string, added: string[]}}
  */
-export function expandQuery(query, stemFn) {
+export function expandQuery(query, stemFn, opts = {}) {
   const qStems = new Set(
     (query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => stemFn(w)),
   );
   /** @type {string[]} */
   const added = [];
+
+  // 🔴 THE INDEX'S OWN VOCABULARY COMES FIRST, because the built-in
+  // rules below are about exactly one subject. All 11 of them concern
+  // insurance and HR — they were tuned on the first corpus (MRR 0.77 ->
+  // 0.94 there) and fire on nothing else. Measured on 81 files of
+  // engineering chat history: not one rule ever matched, every search
+  // reported `added: []`, and R@1 was 70%.
+  //
+  // This is the offline stand-in for HyDE. HyDE writes a hypothetical
+  // ANSWER with an LLM and embeds that, which works because an answer
+  // shares vocabulary with the document; there is no LLM in this stack
+  // and adding one would end "runs offline, no API key". Terms that
+  // actually co-occur with the question's words IN THIS INDEX are the
+  // same idea without the generative model.
+  const vocab = opts.vocabulary ?? [];
+  const limit = opts.maxAdded ?? 4;
+  for (const term of vocab) {
+    if (added.length >= limit) break;
+    const st = stemFn(String(term).toLowerCase());
+    if (!st || qStems.has(st) || added.includes(term)) continue;
+    added.push(term);
+    qStems.add(st);
+  }
 
   for (const [triggers, terms] of EXPANSIONS) {
     const fired = triggers.some((t) => qStems.has(stemFn(t)));
