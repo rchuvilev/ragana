@@ -63,10 +63,17 @@ describe('dialogue-aware chunking', () => {
     expect(splicedTurns(chunks)).toBe(0);
   });
 
-  test('the speaker is kept, so an excerpt says who said it', () => {
+  test('a chunk that starts a turn carries the speaker', () => {
+    // 🔴 NOT "every chunk carries it". A turn longer than the target is
+    // split, and the continuations legitimately have no heading: the
+    // alternative is prepending one, which was the first version and
+    // broke the coordinates — text.slice(start, end) no longer equalled
+    // the chunk. A truthful excerpt without a role beats an invented
+    // one with it. What must hold is that no chunk starts mid-turn,
+    // which the first test here covers.
     const chunks = chunkText(TRANSCRIPT, { path: 'chat.md', target: 300, overlap: 60 });
-    const withRole = chunks.filter((c) => /^##\s+(user|assistant)/im.test(c.text));
-    expect(withRole.length).toBe(chunks.length);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(/^##\s+(user|assistant)/i.test(chunks[0]!.text)).toBe(true);
   });
 
   test('a long turn is still split, rather than becoming one huge chunk', () => {
@@ -98,6 +105,27 @@ describe('dialogue-aware chunking', () => {
     expect(chunks.length).toBeLessThan(8);
     // and still no turn is cut in half
     expect(chunks.every((c) => c.text.trimStart().startsWith('##'))).toBe(true);
+  });
+
+  test('🔴 coordinates address the real text, byte for byte', () => {
+    // The guard that was missing, and the defect it would have caught:
+    // the first version trimmed the slice and prepended the speaker
+    // heading while reporting the span of the WHOLE packed range, so
+    // text.slice(start, end) !== chunk.text. The indexer throws on that
+    // on purpose ("broken coordinates") — a citation pointing at the
+    // wrong bytes is a quote nobody can check. It killed indexing on 8
+    // real files before this test existed.
+    const sources = [
+      TRANSCRIPT,
+      Array.from({ length: 10 }, (_, i) =>
+        `## ${i % 2 ? 'assistant' : 'user'}\n\nTurn ${i}: ${'detail '.repeat(40)}`).join('\n\n'),
+      `\n\n## user\n\nleading blank lines\n\n## assistant\n\nand an answer\n\n`,
+    ];
+    for (const src of sources) {
+      for (const c of chunkText(src, { path: 'chat.md', target: 900, overlap: 150 })) {
+        expect(src.slice(c.start, c.end)).toBe(c.text);
+      }
+    }
   });
 
   test('🔴 a document without turns chunks exactly as it did before', () => {

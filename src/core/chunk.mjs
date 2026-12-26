@@ -241,25 +241,32 @@ export function chunkText(text, opts = {}) {
       else packed.push([from, to]);
     }
     for (const [from, to] of packed) {
-      const slice = text.slice(from, to).trim();
-      if (!slice) continue;
+      const raw = text.slice(from, to);
+      if (!raw.trim()) continue;
+      // 🔴 COORDINATES MUST ADDRESS THE REAL TEXT. `verifyOffsets` in
+      // the indexer throws when text.slice(start, end) !== chunk.text,
+      // deliberately: a citation that points at the wrong bytes is a
+      // quote nobody can check, and it would surface a month later as
+      // an inexplicable excerpt. So the trim is measured, not applied
+      // blindly, and nothing is prepended to the text.
+      const lead = raw.length - raw.trimStart().length;
+      const slice = raw.trim();
       // A long turn is still split — a turn boundary must not become a
       // licence to emit one enormous chunk the embedder would truncate.
       const parts = slice.length <= target
-        ? [slice]
-        : chunkText(slice, { ...opts, path: '', minChunks: 2 }).map((c) => c.text);
-      const head = slice.match(/^##\s+\S+/)?.[0] ?? '';
+        ? [{ text: slice, at: 0 }]
+        : chunkText(slice, { ...opts, path: '', minChunks: 2 })
+          .map((c) => ({ text: c.text, at: c.start }));
       for (const part of parts) {
-        // Every part keeps the speaker, so an excerpt always says who
-        // said it — otherwise the second half of a long answer cites as
-        // if nobody had.
-        const body = part.startsWith('##') ? part : (head ? `${head}\n\n${part}` : part);
+        const body = part.text;
+        const begin = from + lead + part.at;
         /** @type {Chunk} */
         const chunk = {
-          id: `${path}#${ord}`, path, ord, text: body, start: from, end: to,
+          id: `${path}#${ord}`, path, ord, text: body,
+          start: begin, end: begin + body.length,
         };
         if (pageAt) {
-          const pg = pageAt(from);
+          const pg = pageAt(begin);
           if (pg !== undefined) chunk.page = pg;
         }
         out.push(chunk);
