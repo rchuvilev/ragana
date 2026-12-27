@@ -24,13 +24,26 @@
  * difference between the top positions: the gap between 1st and 2nd
  * place must not outweigh the agreement of two independent methods.
  *
+ * 🔴 `weights` IS NOT THE KNOB THAT WAS REJECTED. An earlier version
+ * took weights to tilt the ARMS — "make meaning dominant" — and that
+ * was measured worse on 25 513 chunks: a vector weight of 1.5 traded
+ * three ticket documents for a ci-check.py and a PNG, because BM25 is
+ * what ties a query to the document NAMED that. The arms still count
+ * the same here. What a weight is for is a list produced by a DERIVED
+ * query — a cross-language bridge, say — which is a guess about what
+ * the user meant and must not outvote the words they actually wrote.
+ *
+ * Omitting `weights` is byte-identical to the unweighted fusion, and a
+ * list with no weight given counts as 1.
+ *
  * @param {Hit[][]} lists results of the different methods
  * @param {object} [opts]
  * @param {number} [opts.k]
  * @param {number} [opts.limit]
+ * @param {number[]} [opts.weights] per-list multiplier, default 1
  * @returns {Array<{id: string, score: number, ranks: number[]}>}
  */
-export function rrf(lists, { k = 60, limit = 10 } = {}) {
+export function rrf(lists, { k = 60, limit = 10, weights } = {}) {
   /** @type {Map<string, {score: number, ranks: number[]}>} */
   const acc = new Map();
 
@@ -41,7 +54,8 @@ export function rrf(lists, { k = 60, limit = 10 } = {}) {
         rec = { score: 0, ranks: new Array(lists.length).fill(-1) };
         acc.set(hit.id, rec);
       }
-      rec.score += 1 / (k + rank + 1);
+      const w = weights?.[listIndex] ?? 1;
+      rec.score += w / (k + rank + 1);
       rec.ranks[listIndex] = rank + 1;
     });
   });
