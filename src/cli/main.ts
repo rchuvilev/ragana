@@ -220,11 +220,12 @@ export function parseArgs(input: string[]): ParsedArgs {
   return { action: action ?? 'gui', prompt, flags, unknown };
 }
 
-function helpText(): string {
+export function helpText(): string {
   return `${C.b('ragana')} — local RAG over your documents
 
   ${C.c('ragana --index')}               index the changes
   ${C.c('ragana --search "question"')}   find with citations
+  ${C.dim('  …picks up new documents first, so an edit is searchable at once')}
   ${C.c('ragana --add <path>')}          add a folder or file by link
   ${C.c('ragana --rm-link <name>')}       remove one (the documents stay)
   ${C.c('ragana --open [target]')}       the documents folder, or a path or URL
@@ -265,6 +266,8 @@ ${C.b('Modifiers')}
   --min-score <N>    similarity threshold, 0.811 by default
                      ${C.dim('(below it we consider nothing found)')}
   --no-expand        do not expand the query with synonyms
+  --no-auto-index    do not pick up new documents before searching
+  --index-budget <ms> how long that may take ${C.dim('(15000 by default)')}
   --media            transcribe audio and video ${C.dim('(slow!)')}
   --no-media         skip them for this run
   --asr <model>      tiny | base | small
