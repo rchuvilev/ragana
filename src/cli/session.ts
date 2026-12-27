@@ -40,6 +40,17 @@ export interface WireCitation {
 export interface SearchOutcome {
   /** The citations the caller asked for, already flattened. */
   citations: WireCitation[];
+  /**
+   * How many citations BOTH arms agreed on, counted before the cut to
+   * k.
+   *
+   * 🔴 `citations` is sliced to k, so it cannot answer "how much agreed"
+   * — at k=1 one agreed hit and a hundred look identical. The junk
+   * filter needs the real count: measured on the agent corpus, every
+   * junk query that got past the agreement filter had exactly ONE
+   * agreeing citation and all 20 real questions had two or more.
+   */
+  agreedFound: number;
   /** Everything the ranking produced — for callers that show sub-queries. */
   result: SearchResult;
   /** Where the full set was written, or null when nothing was logged. */
@@ -151,6 +162,8 @@ export class SearchSession {
     );
 
     return {
+      // Counted on the FULL ranking, not on the slice below.
+      agreedFound: result.citations.filter((c) => c.via === 'hybrid').length,
       citations: result.citations.slice(0, k).map((c) => ({
         path: c.chunk.path,
         label: c.chunk.label ?? null,

@@ -755,7 +755,7 @@ export async function cmdHook(
     prompt = prompt.trim();
     if (prompt.length < MIN_PROMPT_CHARS) return EXIT.ok;
 
-    const { renderContext } = await import('./context.ts');
+    const { renderContext, worthAttaching } = await import('./context.ts');
     const k = kOf(flags);
     session = new SearchSession(layout, makeEmbedder);
 
@@ -787,6 +787,10 @@ export async function cmdHook(
     // No log: see SessionSearchOptions.log. The hook searches on every
     // prompt, and the history belongs to what somebody asked for.
     const out = await session.search(prompt, { k, log: false });
+    // 🔴 Nobody asked to search here, so one agreeing document is not
+    // enough: that is the exact shape of every junk query that still
+    // got through on the agent corpus, and of none of the 20 real ones.
+    if (!worthAttaching(out.agreedFound, session.chunkCount())) return EXIT.ok;
     const block = renderContext(out, prompt, { maxChunks: k });
     if (block) process.stdout.write(block + '\n');
     return EXIT.ok;

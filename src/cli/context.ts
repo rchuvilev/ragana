@@ -69,6 +69,84 @@ function agreed(citations: WireCitation[]): WireCitation[] {
   return citations.filter((c) => c.via === 'hybrid');
 }
 
+/**
+ * How many agreeing documents make a block worth attaching unasked.
+ *
+ * 🔴 MEASURED ON THE 81-FILE AGENT CORPUS (20 questions, 10 junk), via
+ * the real `find --json` path:
+ *
+ *   real with >=2 agreed : 20/20     junk with >=2 agreed : 0/10
+ *   real with  1 agreed  :  0/20     junk with  1 agreed  : 4/10
+ *
+ * Those four were the entire remaining leak past the agreement filter,
+ * and no real question costs anything — the separation is total on this
+ * set.
+ *
+ * Why not the score: top score OVERLAPS (real min 0.0305, junk max
+ * 0.0323 — "рецепт борща" outscores a real question, because the corpus
+ * genuinely contains notes about borsch as an example of junk). Why not
+ * the spread, which was the original idea: real sd 0.0003-0.0028
+ * against junk 0.0000 looks like separation, but the spread of a single
+ * value is zero by definition, so it was measuring the count in
+ * disguise. The count is the honest form of the same observation.
+ *
+ * End to end through the hook: junk silence 6/10 -> 9/10. Recall does
+ * not move — and on this set it CANNOT be read from R@1 anyway: 2-3 of
+ * the 20 questions have an exact tie at rank 1 (two chunks at 0.0325),
+ * so R@1 swings 65%/70% on sort order alone. Tie-tolerant R@1 is 14/20
+ * before and after.
+ *
+ * One document agreeing with itself is not agreement; it is one
+ * document that happens to share a word.
+ */
+const MIN_AGREED = 2;
+
+/**
+ * Below this many chunks, a second agreeing document may simply not
+ * exist, so asking for one is asking the base for what it does not
+ * have.
+ *
+ * 🔴 MEASURED, AND THE FLAT RULE BROKE THE SMALL END:
+ *
+ *   3 chunks, 3 short insurance docs   every real question -> 1 agreed
+ *   3340 chunks, 81 chat/memory files  every real question -> >= 2
+ *
+ * A flat ">= 2" returned 0 bytes for "what is the deductible under
+ * policy A-12" while policy.md sat right there at 0.0328 — the ordinary
+ * "point it at my notes folder" case, and the shape of the MCP test.
+ *
+ * ⚠️ SIZE IS A PROXY, AND A WEAK ONE. Trimming the agent index to 3
+ * chunks gave 2,1,0,1 agreed for four questions — NOT the uniform 1 the
+ * insurance base gives. What actually decides is how repetitive the
+ * material is: chat transcripts restate the same thing across files, so
+ * two chunks agree early; three distinct one-topic documents never do.
+ * 200 is therefore a conservative cut between two measured points
+ * rather than a boundary anyone found: below it the junk rule is simply
+ * off, which is how ragana behaved before this rule existed. Replacing
+ * it with a measure of redundancy would be the real fix.
+ */
+const SMALL_BASE_CHUNKS = 200;
+
+/**
+ * Is this search worth attaching to a prompt nobody asked to search?
+ *
+ * 🔴 THIS IS DELIBERATELY NOT INSIDE `renderContext`. That function
+ * receives citations already sliced to k, so it cannot tell "one was
+ * found" from "one was asked for": putting the rule there silenced all
+ * 8 of 8 real questions at `--k 1`, measured, and broke five rendering
+ * tests whose single citation is a legitimate thing to render.
+ *
+ * @param agreedFound how many citations BOTH arms agreed on, counted on
+ *   the full ranking — `SearchOutcome.agreedFound`
+ * @param chunkCount how much material the base holds at all
+ */
+export function worthAttaching(agreedFound: number, chunkCount: number): boolean {
+  if (agreedFound === 0) return false;
+  // A base too small to hold a second opinion is not asked for one.
+  if (chunkCount < SMALL_BASE_CHUNKS) return true;
+  return agreedFound >= MIN_AGREED;
+}
+
 export function renderContext(
   res: SearchOutcome,
   query: string,

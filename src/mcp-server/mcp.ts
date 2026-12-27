@@ -16,7 +16,7 @@
  */
 
 import { SearchSession } from '../cli/session.ts';
-import { renderContext } from '../cli/context.ts';
+import { renderContext, worthAttaching } from '../cli/context.ts';
 import type { Embedder, Layout } from '../cli/types.ts';
 
 /** JSON-RPC 2.0 reserved codes. */
@@ -111,7 +111,12 @@ export async function startMcpServer(opts: McpServerOptions): Promise<McpServerH
     // No log: the history belongs to what a person asked for, the same
     // rule the hook follows.
     const outcome = await session.search(query, { k, log: false });
-    const block = renderContext(outcome, query, { maxChunks: k });
+    // The same rule the hook follows: a model calling this tool did ask,
+    // but it asks on every turn, so a lone agreeing document is the junk
+    // shape rather than an answer.
+    const block = worthAttaching(outcome.agreedFound, session.chunkCount())
+      ? renderContext(outcome, query, { maxChunks: k })
+      : '';
     if (!block) {
       // 🔴 NOT an error. "Nothing above the threshold" is a real answer
       // and the junk tests depend on it staying one — an error here

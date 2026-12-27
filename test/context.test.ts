@@ -5,7 +5,7 @@
 // excerpt, and a budget that cuts by whole excerpts.
 
 import { describe, expect, test } from 'bun:test';
-import { renderContext } from '../src/cli/context.ts';
+import { renderContext, worthAttaching } from '../src/cli/context.ts';
 import type { SearchOutcome, WireCitation } from '../src/cli/session.ts';
 
 const cite = (over: Partial<WireCitation> = {}): WireCitation => ({
@@ -123,6 +123,56 @@ describe('renderContext', () => {
     expect(out).not.toContain('junk-b.md');
     // What was dropped is still in the log, and the block says so
     expect(out).toContain('2 more matches');
+  });
+
+  test('🔴 a single agreed citation is not enough for an unasked block', () => {
+    // 🔴 THE RULE LIVES OUTSIDE renderContext, ON PURPOSE. Putting it
+    // inside looked natural and was wrong: that function sees citations
+    // already sliced to k, so "one found" and "one asked for" are the
+    // same input. It silenced all 8 of 8 real questions at `--k 1` and
+    // broke five rendering tests whose single citation is a perfectly
+    // legitimate thing to render. The count comes from the full
+    // ranking instead, via SearchOutcome.agreedFound.
+    const big = 3340;
+    expect(worthAttaching(0, big)).toBe(false);
+    expect(worthAttaching(1, big)).toBe(false);
+    expect(worthAttaching(2, big)).toBe(true);
+    expect(worthAttaching(9, big)).toBe(true);
+  });
+
+  test('🔴 a small base is not asked for a second opinion it cannot give', () => {
+    // 🔴 MEASURED, AND IT BROKE A REAL CASE. On a 3-chunk base every
+    // real question gets exactly ONE agreed citation — there is no
+    // second document to agree with it — so a flat ">= 2" silenced the
+    // hook completely: "what is the deductible under policy A-12"
+    // found policy.md at 0.0328 and still returned 0 bytes. That is
+    // the ordinary "point it at my notes folder" case, and it also
+    // broke the MCP test, which indexes one document.
+    const tiny = 3;
+    expect(worthAttaching(1, tiny)).toBe(true);
+    expect(worthAttaching(0, tiny)).toBe(false);
+
+    // The threshold has to be reached before the rule turns on, and
+    // once it does the junk rule is back in force.
+    expect(worthAttaching(1, 199)).toBe(true);
+    expect(worthAttaching(1, 200)).toBe(false);
+  });
+
+  test('rendering one citation is still something renderContext will do', () => {
+    // The counterpart to the rule above: the DECISION not to attach is
+    // `worthAttaching`'s, so the formatter must keep rendering a single
+    // citation for every caller that legitimately has one — `--context`
+    // with `--k 1`, an explicit search, the MCP tool with a narrow k.
+    const lone = [cite({ path: 'real.md', via: 'hybrid', score: 0.0323 })];
+    expect(renderContext(res(lone), 'q')).toContain('real.md');
+  });
+
+  test('a lone agreed citation still reaches an explicit search', () => {
+    // The rule above is about blocks nobody asked for. When a person
+    // or a model asks, one lead is a lead.
+    const lone = [cite({ path: 'borsch.md', via: 'hybrid', score: 0.0323 })];
+    expect(renderContext(res(lone), 'q', { requireAgreement: false }))
+      .toContain('borsch.md');
   });
 
   test('an explicit search is not filtered', () => {
