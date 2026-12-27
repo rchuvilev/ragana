@@ -160,7 +160,7 @@ export class Searcher {
       // cases of 5 (E5 mean-pools, the prefix dilutes), while the same
       // words in BM25 moved targets that were not found at all to rank
       // 1-12 — and left a control group byte-identical, ranks included.
-      this.bm25.add(chunk.id, chunk.heading ? `${chunk.heading}\n${chunk.text}` : chunk.text);
+      this.bm25.add(chunk.id, lexicalText(chunk));
       if (vec && vec.length === embedder.dim) this.vectors.add(chunk.id, vec);
       if (++i % step === 0) {
         onProgress?.(i, rows.length);
@@ -383,6 +383,40 @@ export function capPerFile<T extends { chunk: { path: string } }>(
 }
 
 /** Human-readable source label with its coordinate. */
+/**
+ * The text the LEXICAL arm indexes for a chunk: file name, heading, body.
+ *
+ * 🔴 THE FILE NAME IS SIGNAL THE RANKING USED TO THROW AWAY. Measured on
+ * the agent corpus over every agreed citation: the expected documents'
+ * names overlap the query by mean 0.113 (max 0.800, non-zero for 5), the
+ * wrong ones by mean 0.007 (max 0.250, non-zero for 1). The case that
+ * exposed it — "как настраивали CNAME для домена Obscura" ranking
+ * `Настройка CNAME для Obscura.md` second, tied at 0.0325 with a file
+ * sharing nothing with the query, the tie settled by sort order.
+ *
+ * Why this is worth doing at all: of the 7 questions that miss rank 1,
+ * FIVE are ranking problems (the right document is already at position
+ * 2-5) and only two are recall problems. Reordering what was found is
+ * where the remaining quality is.
+ *
+ * ⚠️ NOT in the embedded text. Measured earlier for headings on 21 416
+ * chunks: prefixing the EMBEDDED text lowered the cosine in 4 cases of
+ * 5, because E5 mean-pools and a prefix dilutes the vector.
+ *
+ * Only the base name: folders are shared by every chunk beneath them, so
+ * they add a term the whole corpus has — no information, and BM25 length
+ * normalisation pays for it on every chunk.
+ */
+export function lexicalText(
+  chunk: { path: string; heading?: string | null; text: string },
+): string {
+  const base = chunk.path.split('/').pop() ?? '';
+  // Drop the extension, and treat separators as word boundaries so
+  // "deploy-guide.md" becomes words rather than one unmatchable token.
+  const name = base.replace(/\.[^.]+$/, '').replace(/[_\-.]+/g, ' ').trim();
+  return [name, chunk.heading, chunk.text].filter(Boolean).join('\n');
+}
+
 export function sourceOf(chunk: Chunk): string {
   const name = chunk.path;
   if (chunk.label) return `${name} (${chunk.label})`;
