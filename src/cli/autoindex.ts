@@ -88,6 +88,41 @@ export function hookIndexOptions(): IndexOptions {
   return { media: 'skip' };
 }
 
+/**
+ * How long an EXPLICIT search may spend catching the index up.
+ *
+ * 🔴 LARGER THAN THE HOOK'S, ON PURPOSE. The hook runs on every prompt
+ * nobody asked to search, so being cut short there costs nothing: the
+ * documents land on the next prompt. A search is something the user is
+ * waiting for, and returning stale results to someone who just added a
+ * file is the failure this exists to prevent.
+ *
+ * Measured on the real 82-file corpus: an unchanged pass is 1.0 s, one
+ * changed file 1.4 s, one new file 2.1 s — against a search that costs
+ * ~10.5 s end to end, because loading the model dominates and the
+ * indexing reuses the model the session must load anyway. Comparing the
+ * hook with and without auto-indexing came out at -0.7 s, inside
+ * run-to-run noise.
+ */
+export const SEARCH_INDEX_BUDGET_MS = 15_000;
+
+export function searchIndexBudgetMs(flags: Flags): number {
+  const raw = flags['index-budget'];
+  const n = typeof raw === 'string' ? Number(raw) : typeof raw === 'number' ? raw : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : SEARCH_INDEX_BUDGET_MS;
+}
+
+/**
+ * Index options for an explicit search.
+ *
+ * Media stays SKIPPED even here: OCR and speech-to-text run for tens of
+ * seconds per file, and a search that waits on whisper is a search that
+ * looks hung. Those are what `ragana --index` is for.
+ */
+export function searchIndexOptions(): IndexOptions {
+  return { media: 'skip' };
+}
+
 export async function autoIndex(
   layout: Layout,
   embedder: Embedder,

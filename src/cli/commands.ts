@@ -18,6 +18,7 @@ import {
 import { SearchSession } from './session.ts';
 import {
   autoIndex, autoIndexEnabled, autoIndexBudgetMs, hookIndexOptions,
+  searchIndexBudgetMs, searchIndexOptions,
 } from './autoindex.ts';
 import {
   DEFAULT_PROJECT, listProjects, renameProject, saveProjects, validateProjectName,
@@ -566,6 +567,20 @@ export async function cmdSearch(ctx: CommandContext, prompt: string): Promise<nu
 
   const session = new SearchSession(layout, makeEmbedder);
   try {
+    // 🔴 CATCH THE INDEX UP FIRST. A search that answers from a stale
+    // index is worse than a slow one: the user has just added the file
+    // they are asking about. Measured on the 82-file corpus — unchanged
+    // 1.0 s, one changed file 1.4 s, one new file 2.1 s — against ~10.5 s
+    // for the search itself, which is dominated by loading the model
+    // this pass reuses. Checked BEFORE the empty-index guard: on a first
+    // run the index is empty until it is not.
+    if (autoIndexEnabled(flags)) {
+      await autoIndex(layout, await session.embedderFor(), {
+        budgetMs: searchIndexBudgetMs(flags),
+        index: searchIndexOptions(),
+      });
+    }
+
     if (session.chunkCount() === 0) {
       console.error(C.y('the index is empty — run ragana --index first'));
       return EXIT.emptyIndex;
@@ -691,6 +706,20 @@ export async function cmdContext(
   const { renderContext } = await import('./context.ts');
   const session = new SearchSession(layout, makeEmbedder);
   try {
+    // 🔴 CATCH THE INDEX UP FIRST. A search that answers from a stale
+    // index is worse than a slow one: the user has just added the file
+    // they are asking about. Measured on the 82-file corpus — unchanged
+    // 1.0 s, one changed file 1.4 s, one new file 2.1 s — against ~10.5 s
+    // for the search itself, which is dominated by loading the model
+    // this pass reuses. Checked BEFORE the empty-index guard: on a first
+    // run the index is empty until it is not.
+    if (autoIndexEnabled(flags)) {
+      await autoIndex(layout, await session.embedderFor(), {
+        budgetMs: searchIndexBudgetMs(flags),
+        index: searchIndexOptions(),
+      });
+    }
+
     if (session.chunkCount() === 0) {
       console.error(C.y('the index is empty — run ragana --index first'));
       return EXIT.emptyIndex;
