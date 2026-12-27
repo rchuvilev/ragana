@@ -114,7 +114,9 @@ export async function startMcpServer(opts: McpServerOptions): Promise<McpServerH
     // The same rule the hook follows: a model calling this tool did ask,
     // but it asks on every turn, so a lone agreeing document is the junk
     // shape rather than an answer.
-    const block = worthAttaching(outcome.agreedFound, session.chunkCount())
+    const block = worthAttaching(
+      outcome.agreedFound, session.chunkCount(), outcome.agreedTop,
+    )
       ? renderContext(outcome, query, { maxChunks: k })
       : '';
     if (!block) {

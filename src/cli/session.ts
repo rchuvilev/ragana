@@ -51,6 +51,11 @@ export interface SearchOutcome {
    * agreeing citation and all 20 real questions had two or more.
    */
   agreedFound: number;
+  /**
+   * The best agreed citation's score, 0 when nothing agreed — counted on
+   * the full ranking, like `agreedFound` and for the same reason.
+   */
+  agreedTop: number;
   /** Everything the ranking produced — for callers that show sub-queries. */
   result: SearchResult;
   /** Where the full set was written, or null when nothing was logged. */
@@ -164,6 +169,7 @@ export class SearchSession {
     return {
       // Counted on the FULL ranking, not on the slice below.
       agreedFound: result.citations.filter((c) => c.via === 'hybrid').length,
+      agreedTop: result.citations.find((c) => c.via === 'hybrid')?.score ?? 0,
       citations: result.citations.slice(0, k).map((c) => ({
         path: c.chunk.path,
         label: c.chunk.label ?? null,

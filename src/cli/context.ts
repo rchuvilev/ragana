@@ -140,11 +140,46 @@ const SMALL_BASE_CHUNKS = 200;
  *   the full ranking — `SearchOutcome.agreedFound`
  * @param chunkCount how much material the base holds at all
  */
-export function worthAttaching(agreedFound: number, chunkCount: number): boolean {
+/**
+ * The weakest top-ranked agreement still worth attaching.
+ *
+ * 🔴 THIS IS A RANK, NOT A CORPUS CONSTANT — which is why it is allowed
+ * to be an absolute number when raw BM25 thresholds were rejected twice
+ * for not transferring. RRF with k=60 has a fixed scale: a chunk ranked
+ * 1 by both arms scores exactly 2/61 = 0.0328, rank 3 in both scores
+ * 0.0317, rank 10 in both 0.0286. The range does not move with corpus
+ * size or vocabulary, because it is built from ranks.
+ *
+ * Measured on the frozen, cleaned snapshot (3393 chunks, 19 questions,
+ * 10 junk):
+ *
+ *   real questions  top 0.0320 .. 0.0328
+ *   junk            top 0.0289 .. 0.0292
+ *
+ * 0.0317 sits inside that gap, at "rank 3 in both arms". It is the cut
+ * that stopped "сколько зубов у взрослой лошади" — 2 agreed citations
+ * at 0.0289, with neither "лошадь" nor "зубы" anywhere in the corpus.
+ */
+export const MIN_TOP_SCORE = 0.0317;
+
+/**
+ * @param agreedFound how many citations BOTH arms agreed on, counted on
+ *   the full ranking — `SearchOutcome.agreedFound`
+ * @param chunkCount how much material the base holds at all
+ * @param topScore the best agreed citation's score, 0 when there is none
+ */
+export function worthAttaching(
+  agreedFound: number, chunkCount: number, topScore = Infinity,
+): boolean {
   if (agreedFound === 0) return false;
-  // A base too small to hold a second opinion is not asked for one.
+  // A base too small to hold a second opinion is not asked for one —
+  // and few chunks means few ranks, so the score floor cannot apply
+  // either.
   if (chunkCount < SMALL_BASE_CHUNKS) return true;
-  return agreedFound >= MIN_AGREED;
+  if (agreedFound < MIN_AGREED) return false;
+  // Two documents agreeing on something neither ranked highly is the
+  // shape junk takes once it clears the count.
+  return topScore >= MIN_TOP_SCORE;
 }
 
 export function renderContext(

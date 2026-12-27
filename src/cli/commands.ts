@@ -790,7 +790,9 @@ export async function cmdHook(
     // 🔴 Nobody asked to search here, so one agreeing document is not
     // enough: that is the exact shape of every junk query that still
     // got through on the agent corpus, and of none of the 20 real ones.
-    if (!worthAttaching(out.agreedFound, session.chunkCount())) return EXIT.ok;
+    if (!worthAttaching(out.agreedFound, session.chunkCount(), out.agreedTop)) {
+      return EXIT.ok;
+    }
     const block = renderContext(out, prompt, { maxChunks: k });
     if (block) process.stdout.write(block + '\n');
     return EXIT.ok;
